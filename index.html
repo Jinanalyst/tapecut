@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Tapecut — free video editor</title>
-<meta name="claude:search" content="Tapecut is a free, open source video editor that runs entirely in the browser. People record their screen, camera or both with microphone narration, import video, image and audio files, trim and split clips on a timeline, add text titles, record voiceovers, export the result as an MP4, and go live to Twitch, Restream or any WHIP server straight from the browser. Dark editor layout with a media bin, preview canvas, inspector and multi-track timeline, similar to CapCut or Clipchamp.">
+<meta name="claude:search" content="Tapecut is a free, open source video editor that runs entirely in the browser. People record their screen, camera or both with microphone narration, import video, image and audio files, trim and split clips on a timeline, add text titles, record voiceovers, export the result as an MP4, cut silences automatically, and go live to Twitch, Restream or any WHIP server straight from the browser. Dark editor layout with a media bin, preview canvas, inspector and multi-track timeline, similar to CapCut or Clipchamp.">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
@@ -34,6 +34,7 @@ select{background:var(--pan2);border:1px solid var(--line);border-radius:8px;pad
 <header class="top">
   <div class="brand"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="5" width="24" height="16" rx="4" fill="#ff5a36"/><circle cx="8.5" cy="13" r="3.2" fill="#0f1115"/><circle cx="17.5" cy="13" r="3.2" fill="#0f1115"/><path d="M8.5 16.2h9" stroke="#0f1115" stroke-width="1.6"/></svg>Tapecut <small>free · open source</small></div>
   <span class="sp"></span>
+  <span id="sv" style="font-size:12px;color:var(--mute)" title="Your project is saved in this browser"></span>
   <label>Size <select id="res"><option value="auto">Match first clip</option><option value="1920x1080">1080p 16:9</option><option value="1280x720">720p 16:9</option><option value="1080x1920">Vertical 9:16</option><option value="1080x1080">Square 1:1</option></select></label>
   <button id="undo" title="Undo (Ctrl+Z)">Undo</button>
   <button id="live" title="Stream live to Twitch, Restream and more"><span class="dot"></span>Go live</button>
@@ -130,6 +131,7 @@ select{background:var(--pan2);border:1px solid var(--line);border-radius:8px;pad
     <button id="split" title="Split at playhead (S)">Split</button>
     <button id="del" title="Delete selected (Del)">Delete</button>
     <button id="addt">Add text</button>
+    <button id="sil" title="Find and remove pauses automatically"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="4" cy="12" r="2.2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="12" r="2.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 10.5 12 2M10.5 10.5 4 2" stroke="currentColor" stroke-width="1.5"/></svg>Cut silences</button>
     <span class="sp"></span>
     <label>Zoom <input type="range" id="zoom" min="15" max="220" value="60"></label>
   </div>
@@ -202,8 +204,11 @@ function clipStart(c){let s=0;for(const k of S.clips){if(k===c)return s;s+=len(k
 function toast(m){const e=$('toast');e.textContent=m;e.classList.add('on');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('on'),3200)}
 const once=(el,ev)=>new Promise((res,rej)=>{el.addEventListener(ev,res,{once:true});el.addEventListener('error',rej,{once:true})});
 const snap=()=>JSON.stringify({c:S.clips,t:S.texts,a:S.auds});
-function pushH(s){H.push(s||snap());if(H.length>100)H.shift()}
-function undo(){const s=H.pop();if(!s)return toast('Nothing to undo');const o=JSON.parse(s);S.clips=o.c;S.texts=o.t;S.auds=o.a;S.sel=null;renderAll();show(S.t)}
+let R=[];
+function pushH(s){H.push(s||snap());if(H.length>100)H.shift();R=[]}
+function restoreSnap(s){const o=JSON.parse(s);S.clips=o.c;S.texts=o.t;S.auds=o.a;S.sel=null;renderAll();show(Math.min(S.t,total()))}
+function undo(){const s=H.pop();if(!s)return toast('Nothing to undo');R.push(snap());restoreSnap(s)}
+function redo(){const s=R.pop();if(!s)return toast('Nothing to redo');H.push(snap());restoreSnap(s)}
 
 /* audio graph */
 function ensureAC(){if(ac)return;ac=new(window.AudioContext||window.webkitAudioContext)();master=ac.createGain();master.connect(ac.destination);recDest=ac.createMediaStreamDestination();master.connect(recDest)}
@@ -211,31 +216,136 @@ function wire(m){if(m.g)return;ensureAC();m.g=ac.createGain();ac.createMediaElem
 function peaks(buf){const d=buf.getChannelData(0),n=Math.ceil(buf.duration*100),per=Math.floor(d.length/n)||1,p=new Float32Array(n);for(let i=0;i<n;i++){let mx=0;for(let j=i*per,e=Math.min(d.length,j+per);j<e;j+=4){const v=Math.abs(d[j]);if(v>mx)mx=v}p[i]=mx}let top=0;for(const v of p)if(v>top)top=v;if(top>0)for(let i=0;i<n;i++)p[i]/=top;return p}
 
 /* import */
+/* load one file into the media bin (no timeline change); o: {id,name,cap,voice} */
+async function loadMedia(f,o={}){
+  ensureAC();
+  const id=o.id||uid++,name=o.name||f.name||'Untitled';uid=Math.max(uid,id+1);
+  const url=URL.createObjectURL(f),base={id,name,url,cap:!!o.cap,voice:!!o.voice,blob:f};
+  const type=f.type||'';let m;
+  if(type.startsWith('video/')){
+    const el=document.createElement('video');el.preload='auto';el.playsInline=true;el.src=url;
+    await once(el,'loadedmetadata');
+    if(!isFinite(el.duration)){el.currentTime=1e9;await once(el,'durationchange');}
+    const dur=el.duration;m={...base,kind:'video',el,dur,w:el.videoWidth||1280,h:el.videoHeight||720};
+    el.currentTime=Math.min(.5,dur/3);await once(el,'seeked');
+    const c=document.createElement('canvas');c.width=120;c.height=68;const r=Math.max(120/m.w,68/m.h);c.getContext('2d').drawImage(el,(120-m.w*r)/2,(68-m.h*r)/2,m.w*r,m.h*r);m.thumb=c.toDataURL('image/jpeg',.6);
+    el.currentTime=0;await once(el,'seeked');
+  }else if(type.startsWith('image/')){
+    const el=new Image();el.src=url;await el.decode();
+    m={...base,kind:'image',el,dur:3,w:el.naturalWidth,h:el.naturalHeight,thumb:url};
+  }else if(type.startsWith('audio/')||/\.(mp3|wav|m4a|ogg|aac|flac)$/i.test(name)){
+    const buf=await ac.decodeAudioData(await f.arrayBuffer());
+    m={...base,kind:'audio',buf,dur:buf.duration,pk:peaks(buf)};
+  }else throw new Error('unsupported');
+  S.media.push(m);return m;
+}
 async function importFiles(list,cap){
   ensureAC();
   for(const f of list){
-    const url=URL.createObjectURL(f),id=uid++,base={id,name:f.name,url,cap:!!cap};
     try{
-      if(f.type.startsWith('video/')){
-        const el=document.createElement('video');el.preload='auto';el.playsInline=true;el.src=url;
-        await once(el,'loadedmetadata');
-        if(!isFinite(el.duration)){el.currentTime=1e9;await once(el,'durationchange');}
-        const dur=el.duration,m={...base,kind:'video',el,dur,w:el.videoWidth||1280,h:el.videoHeight||720};
-        el.currentTime=Math.min(.5,dur/3);await once(el,'seeked');
-        const c=document.createElement('canvas');c.width=120;c.height=68;const r=Math.max(120/m.w,68/m.h);c.getContext('2d').drawImage(el,(120-m.w*r)/2,(68-m.h*r)/2,m.w*r,m.h*r);m.thumb=c.toDataURL('image/jpeg',.6);
-        el.currentTime=0;await once(el,'seeked');
-        S.media.push(m);pushH();S.clips.push({id:uid++,m:id,in:0,out:dur,vol:1});
-      }else if(f.type.startsWith('image/')){
-        const el=new Image();el.src=url;await el.decode();
-        const m={...base,kind:'image',el,dur:3,w:el.naturalWidth,h:el.naturalHeight,thumb:url};
-        S.media.push(m);pushH();S.clips.push({id:uid++,m:id,in:0,out:3,vol:1});
-      }else if(f.type.startsWith('audio/')||/\.(mp3|wav|m4a|ogg|aac|flac|webm)$/i.test(f.name)){
-        const buf=await ac.decodeAudioData(await f.arrayBuffer());
-        const m={...base,kind:'audio',buf,dur:buf.duration,pk:peaks(buf)};S.media.push(m);addAud(m,S.t);
-      }else toast('Unsupported file: '+f.name);
-    }catch(e){toast('Could not open '+f.name)}
+      const m=await loadMedia(f,{cap});saveMedia(m);
+      if(m.kind==='audio')addAud(m,S.t);
+      else{pushH();S.clips.push({id:uid++,m:m.id,in:0,out:m.dur,vol:1})}
+    }catch(e){toast(/unsupported/.test(e&&e.message)?'Unsupported file: '+f.name:'Could not open '+f.name)}
   }
   autoRes();renderAll();show(S.t);
+}
+
+/* autosave: project + media blobs in IndexedDB (stays on this device) */
+const DB=(()=>{let p;
+  const open=()=>p||(p=new Promise((res,rej)=>{const r=indexedDB.open('tapecut',1);r.onupgradeneeded=()=>{const d=r.result;d.createObjectStore('media',{keyPath:'id'});d.createObjectStore('proj')};r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}));
+  const tx=async(st,mode,fn)=>{const d=await open();return new Promise((res,rej)=>{const t=d.transaction(st,mode),q=fn(t.objectStore(st));t.oncomplete=()=>res(q&&q.result);t.onerror=t.onabort=()=>rej(t.error)})};
+  return{put:(st,v,k)=>tx(st,'readwrite',s=>s.put(v,k)),get:(st,k)=>tx(st,'readonly',s=>s.get(k)),all:st=>tx(st,'readonly',s=>s.getAll()),clear:st=>tx(st,'readwrite',s=>s.clear())};
+})();
+let ready=false,saveT=null,noSave=!window.indexedDB;
+function sv(m){const e=$('sv');if(e)e.textContent=m}
+function saveErr(e){noSave=true;sv('Not saved');toast(e&&e.name==='QuotaExceededError'?'Browser storage is full — your project can’t be saved. Export it to keep it.':'This browser won’t let Tapecut save your project.')}
+function saveMedia(m){if(noSave)return;DB.put('media',{id:m.id,name:m.name,blob:m.blob,cap:m.cap,voice:m.voice}).catch(saveErr)}
+function dirty(){if(!ready||noSave)return;sv('Saving…');clearTimeout(saveT);saveT=setTimeout(()=>{
+  DB.put('proj',{v:1,clips:S.clips,texts:S.texts,auds:S.auds,res:S.res,pps:S.pps,uid,t:S.t},'current').then(()=>sv('Saved')).catch(saveErr)},400)}
+async function restore(){
+  try{
+    if(noSave)return;
+    const pj=await DB.get('proj','current');
+    if(!pj||!(pj.clips.length||pj.texts.length||pj.auds.length))return;
+    sv('Restoring…');
+    const ms=await DB.all('media');
+    for(const r of ms){try{await loadMedia(r.blob,{id:r.id,name:r.name,cap:r.cap,voice:r.voice})}catch(e){}}
+    const ok=c=>!!M(c.m);
+    S.clips=pj.clips.filter(ok);S.auds=pj.auds.filter(ok);S.texts=pj.texts||[];
+    S.res=pj.res||'auto';$('res').value=S.res;S.pps=pj.pps||60;$('zoom').value=S.pps;uid=Math.max(uid,pj.uid||0);
+    autoRes();renderAll();show(Math.min(pj.t||0,total()));
+    toast('Welcome back — your last project is restored');
+  }catch(e){}
+  finally{ready=true;sv(noSave?'Not saved':'Saved')}
+}
+function newProject(){
+  card.innerHTML=`<h3>Start a new project?</h3><p>This clears the timeline and the media saved in this browser. Export first if you want to keep your video.</p><div class="row"><button id="nc">Cancel</button><button id="ny" class="pri">Start new</button></div>`;
+  $('ov').hidden=false;$('nc').onclick=()=>{$('ov').hidden=true};
+  $('ny').onclick=async()=>{$('ov').hidden=true;stopPlay();
+    S.media.forEach(m=>{try{URL.revokeObjectURL(m.url);if(m.el&&m.kind==='video'){m.el.pause();m.el.removeAttribute('src');m.el.load()}}catch(e){}});
+    Object.assign(S,{media:[],clips:[],texts:[],auds:[],sel:null,t:0});H=[];R=[];
+    if(!noSave)try{await DB.clear('media');await DB.clear('proj')}catch(e){}
+    autoRes();renderAll();paint(0);toast('New project started')};
+}
+
+/* silence cut */
+async function clipAudio(m){
+  if(m.lv!==undefined)return m.lv;
+  try{const buf=await ac.decodeAudioData(await m.blob.arrayBuffer()),sr=buf.sampleRate,win=Math.round(sr/100),n=Math.floor(buf.length/win),lv=new Float32Array(n),chs=[];
+    for(let i=0;i<buf.numberOfChannels;i++)chs.push(buf.getChannelData(i));
+    for(let i=0;i<n;i++){let s=0,k=0;for(const d of chs)for(let j=i*win,e=j+win;j<e;j+=2){s+=d[j]*d[j];k++}lv[i]=10*Math.log10(s/k+1e-12)}
+    m.lv=lv}catch(e){m.lv=null}
+  return m.lv;
+}
+function keepRanges(lv,a,b,thr,minLen,pad){
+  const i0=Math.floor(a*100),i1=Math.min(lv.length,Math.ceil(b*100)),cut=[];let s=-1;
+  for(let i=i0;i<=i1;i++){const q=i<i1&&lv[i]<thr;if(q&&s<0)s=i;else if(!q&&s>=0){if(i-s>=minLen*100){const cs=s===i0?a:s/100+pad,ce=i===i1?b:i/100-pad;if(ce-cs>.05)cut.push([cs,ce])}s=-1}}
+  const keep=[];let t=a;for(const[cs,ce]of cut){if(cs-t>.05)keep.push([t,cs]);t=ce}if(b-t>.05)keep.push([t,b]);
+  return keep;
+}
+function autoThr(lv,a,b){const v=Array.from(lv.slice(Math.floor(a*100),Math.ceil(b*100))).sort((x,y)=>x-y);if(!v.length)return -40;const lo=v[Math.floor(v.length*.1)],hi=v[Math.floor(v.length*.9)];return Math.round(cl(lo+(hi-lo)*.3,-60,-20))}
+async function openSilence(){
+  if(recS||L||(P&&P.exp))return;stopPlay();
+  const only=S.sel&&S.sel.k==='clip'?find('clip',S.sel.id):null;
+  const targets=(only?[only]:S.clips).filter(c=>M(c.m).kind==='video');
+  if(!targets.length)return toast('Add a video clip with sound first');
+  card.innerHTML=`<h3>Cut silences</h3><p>Analyzing audio…</p>`;$('ov').hidden=false;
+  ensureAC();
+  const lvs=new Map();for(const c of targets){const lv=await clipAudio(M(c.m));if(lv)lvs.set(c,lv)}
+  if(!lvs.size){card.innerHTML=`<h3>Cut silences</h3><p>These clips have no sound to analyze.</p><div class="row"><button id="sx">Close</button></div>`;$('sx').onclick=()=>{$('ov').hidden=true};return}
+  const [c0,l0]=[...lvs][0],thr0=autoThr(l0,c0.in,c0.out);
+  card.innerHTML=`<h3>Cut silences</h3><p>Removes pauses from ${only?'the selected clip':lvs.size===1?'your clip':'all '+lvs.size+' video clips'}. You can undo it.</p>
+  <label class="fl" for="sth">Silence below <b id="sthv"></b></label><input type="range" id="sth" min="-70" max="-15" step="1" value="${thr0}" style="width:100%;accent-color:var(--acc)">
+  <label class="fl" for="smin">Shortest pause to cut <b id="sminv"></b></label><input type="range" id="smin" min="0.3" max="3" step="0.1" value="0.6" style="width:100%;accent-color:var(--acc)">
+  <label class="fl" for="spad">Breathing room kept <b id="spadv"></b></label><input type="range" id="spad" min="0" max="0.5" step="0.05" value="0.15" style="width:100%;accent-color:var(--acc)">
+  <p class="hint" id="sres" style="font-size:15px;color:var(--ink)"></p>
+  <div class="row"><button id="sx">Cancel</button><button id="sgo" class="pri">Cut pauses</button></div>`;
+  const calc=()=>{const thr=+$('sth').value,mn=+$('smin').value,pd=+$('spad').value;
+    $('sthv').textContent=thr+' dB';$('sminv').textContent=mn.toFixed(1)+' s';$('spadv').textContent=pd.toFixed(2)+' s';
+    let n=0,saved=0;const plan=new Map();
+    for(const[c,lv]of lvs){const k=keepRanges(lv,c.in,c.out,thr,mn,pd);plan.set(c,k);const kept=k.reduce((s,[x,y])=>s+y-x,0);saved+=len(c)-kept;n+=Math.max(0,k.length-1)+(k.length&&k[0][0]>c.in+.05?1:0)+(k.length&&k[k.length-1][1]<c.out-.05?1:0)+(k.length?0:1)}
+    $('sres').textContent=n?`Found ${n} pause${n>1?'s':''} — your video gets ${fmt(saved).slice(0,5)} shorter.`:'No pauses found at this level. Try raising “Silence below”.';
+    $('sgo').disabled=!n;return plan};
+  ['sth','smin','spad'].forEach(i=>$(i).oninput=calc);calc();
+  $('sx').onclick=()=>{$('ov').hidden=true};
+  $('sgo').onclick=()=>{applyCuts(calc());$('ov').hidden=true};
+}
+function applyCuts(plan){
+  pushH();
+  const segs=[],out=[];let os=0,ns=0,before=total(),removed=0;
+  for(const c of S.clips){
+    const k=plan.get(c);
+    if(!k){segs.push([os,os+len(c),ns]);out.push(c);ns+=len(c)}
+    else{for(const[x,y]of k){segs.push([os+(x-c.in),os+(y-c.in),ns]);out.push({...c,id:uid++,in:x,out:y});ns+=y-x}removed+=Math.max(0,k.length-1)}
+    os+=len(c);
+  }
+  const map=t=>{if(t>=os)return t-os+ns;for(const[a,b,n]of segs){if(t<a)return n;if(t<b)return n+(t-a)}return ns};
+  S.clips=out;
+  S.texts=S.texts.map(o=>{const s=map(o.start),e=map(o.start+o.dur);return{...o,start:s,dur:e-s}}).filter(o=>o.dur>.1);
+  S.auds=S.auds.map(a=>({...a,start:map(a.start)}));
+  S.sel=null;S.t=map(S.t);renderAll();show(S.t);
+  toast(`Cut ${fmt(before-total()).slice(0,5)} of silence`);
 }
 function addAud(m,at){pushH();const a={id:uid++,m:m.id,start:at,in:0,out:m.dur,vol:1};S.auds.push(a);S.sel={k:'aud',id:a.id}}
 function autoRes(){
@@ -318,7 +428,7 @@ function renderTL(){
   $('ta').innerHTML=S.auds.map(a=>`<div class="blk a${sel('aud',a.id)}" data-k="aud" data-id="${a.id}" style="left:${a.start*pps}px;width:${len(a)*pps}px"><canvas></canvas><i class="hl"></i><span>${esc(M(a.m).name)}</span><i class="hr"></i></div>`).join('');
   $('ta').querySelectorAll('.blk').forEach(b=>{const a=S.auds.find(o=>o.id===+b.dataset.id),pk=M(a.m).pk,c=b.querySelector('canvas'),w=Math.max(1,Math.round(b.clientWidth)),h=b.clientHeight;c.width=w;c.height=h;const g=c.getContext('2d');g.fillStyle='#4fe0cf';
     for(let i=0;i<w;i++){const v=pk[Math.floor((a.in+i/pps)*100)]||0,bh=Math.max(1,v*h*.9);g.fillRect(i,(h-bh)/2,1,bh)}});
-  upd();
+  upd();dirty();
 }
 function find(k,id){return(k==='clip'?S.clips:k==='text'?S.texts:S.auds).find(o=>o.id===id)}
 function apply(dr,d){
@@ -376,7 +486,9 @@ function renderInsp(){
   const el=$('insp'),s=S.sel,o=s&&find(s.k,s.id);
   if(!o){el.innerHTML=`<h2>Project</h2><dl><dt>Length</dt><dd>${fmt(total())}</dd><dt>Output</dt><dd>${cv.width} × ${cv.height}</dd><dt>Clips</dt><dd>${S.clips.length}</dd></dl>
     <h2 style="margin-top:20px">How it works</h2><p class="keys">Click a block to edit it. Drag its edges to trim. Drag video clips to reorder. Drag text and audio to move them.</p>
-    <h2 style="margin-top:20px">Shortcuts</h2><div class="keys"><kbd>Space</kbd> play / pause<br><kbd>S</kbd> split at playhead<br><kbd>Del</kbd> delete selected<br><kbd>Ctrl Z</kbd> undo<br><kbd>←</kbd> <kbd>→</kbd> step 1 second</div>
+    <h2 style="margin-top:20px">Shortcuts</h2><div class="keys"><kbd>Space</kbd> play / pause<br><kbd>S</kbd> split at playhead<br><kbd>Del</kbd> delete selected<br><kbd>Ctrl Z</kbd> undo · <kbd>Ctrl Shift Z</kbd> redo<br><kbd>←</kbd> <kbd>→</kbd> step 1 second</div>
+    <p class="note">Your project saves automatically in this browser. Files never leave your device.</p>
+    <div class="row"><button data-a="new">New project</button></div>
     <p class="note">Tapecut is free and open source under the MIT license.</p>`;return}
   const num=(f,v,st=.1)=>`<input type="number" data-f="${f}" step="${st}" min="0" value="${(+v).toFixed(2)}">`;
   if(s.k==='clip'){const m=M(o.m);
@@ -410,7 +522,7 @@ insp.addEventListener('input',e=>{const f=e.target.dataset.f,s=S.sel;if(!f||!s)r
   renderTL();if(!P)show(S.t);
 });
 insp.addEventListener('change',e=>{if(e.target.type==='number')renderInsp()});
-insp.addEventListener('click',e=>{const a=e.target.closest('[data-a]')?.dataset.a;if(!a)return;if(a==='del')del();else if(a==='split')split();else moveClip(a==='l'?-1:1)});
+insp.addEventListener('click',e=>{const a=e.target.closest('[data-a]')?.dataset.a;if(!a)return;if(a==='new')newProject();else if(a==='del')del();else if(a==='split')split();else moveClip(a==='l'?-1:1)});
 
 /* media bin */
 function renderBin(){
@@ -443,9 +555,9 @@ async function rec(){
   const ch=[],mr=new MediaRecorder(st),at=S.t;
   mr.ondataavailable=e=>e.data.size&&ch.push(e.data);
   mr.onstop=async()=>{st.getTracks().forEach(t=>t.stop());stopPlay();endRecUI();
-    try{const blob=new Blob(ch,{type:mr.mimeType}),buf=await ac.decodeAudioData(await blob.arrayBuffer());
-      const n=S.media.filter(m=>m.voice).length+1,m={id:uid++,name:'Voiceover '+n,url:URL.createObjectURL(blob),kind:'audio',buf,dur:buf.duration,pk:peaks(buf),voice:true};
-      S.media.push(m);addAud(m,at);renderAll();toast('Voiceover added to the audio track')}
+    try{const type=(mr.mimeType||'audio/webm').split(';')[0],n=S.media.filter(m=>m.voice).length+1;
+      const f=new File(ch,'Voiceover '+n+(type.includes('mp4')?'.m4a':'.webm'),{type:type.startsWith('audio/')?type:'audio/webm'});
+      const m=await loadMedia(f,{voice:true,name:'Voiceover '+n});saveMedia(m);addAud(m,at);renderAll();toast('Voiceover added to the audio track')}
     catch(e){toast('Recording failed — try again')}};
   mr.start(500);startRecUI(mr);
   if($('along').checked&&total()>at)play(at);
@@ -684,10 +796,11 @@ addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('d
 $('play').onclick=toggle;$('rec').onclick=rec;$('exp').onclick=exportVideo;$('undo').onclick=undo;
 $('split').onclick=split;$('del').onclick=del;$('addt').onclick=addText;
 $('zoom').oninput=e=>{S.pps=+e.target.value;renderTL()};
-$('res').onchange=e=>{S.res=e.target.value;autoRes();renderInsp();show(S.t)};
+$('res').onchange=e=>{S.res=e.target.value;autoRes();renderInsp();show(S.t);dirty()};
 addEventListener('keydown',e=>{
   if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)||!$('ov').hidden)return;
   if(e.code==='Space'){e.preventDefault();toggle()}
+  else if((e.ctrlKey||e.metaKey)&&(e.key.toLowerCase()==='y'||e.shiftKey&&e.key.toLowerCase()==='z')){e.preventDefault();redo()}
   else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();undo()}
   else if(e.key==='s'||e.key==='S')split();
   else if(e.key==='Delete'||e.key==='Backspace')del();
@@ -696,9 +809,10 @@ addEventListener('keydown',e=>{
 });
 {let lw=0;new ResizeObserver(()=>{const w=$('ts').clientWidth;if(w!==lw){lw=w;requestAnimationFrame(renderTL)}}).observe($('ts'))}
 $('scr').onclick=openRecord;$('scr2').onclick=openRecord;
-$('live').onclick=openLive;$('dstop').onclick=stopLive;
+$('live').onclick=openLive;$('dstop').onclick=stopLive;$('sil').onclick=openSilence;
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 addEventListener('beforeunload',e=>{if(L||recS){e.preventDefault();e.returnValue=''}});
-renderAll();paint(0);
+renderAll();paint(0);restore();
 }
 </script>
 </body>

@@ -7,9 +7,11 @@ Record your screen with narration, trim it, add titles and export an MP4. There 
 
 - **Record** your screen, your camera, or your screen with a camera bubble, with microphone narration and optional tab or system sound
 - **Go live** from the browser to Twitch, Restream (then on to YouTube, Instagram, Kick…), Cloudflare Stream or any WHIP server, with no OBS. Stream your screen, your camera, both, or your edited timeline, and save a copy to the timeline when you end
+- **Cut silences** in one click: finds the pauses in your narration and removes them, with an automatic threshold, adjustable minimum pause and breathing room, and full undo
+- **Autosave**: your project and media are kept in the browser (IndexedDB) and restored when you come back
 - **Voiceover**: narrate over the timeline while it plays
 - **Import** video, photos and audio (drag and drop works)
-- **Timeline** with video, text and audio tracks: trim by dragging edges, split at the playhead, reorder clips, undo
+- **Timeline** with video, text and audio tracks: trim by dragging edges, split at the playhead, reorder clips, undo and redo
 - **Text titles** with size, colour, position and a background box
 - **Volume** per clip and per audio track, with waveforms
 - **Output sizes**: match the first clip, 1080p, 720p, vertical 9:16, square 1:1
@@ -57,6 +59,7 @@ Stream keys are never stored. The chosen service and its URL are remembered in y
 - Audio is mixed with the Web Audio API.
 - Export plays the timeline in real time and records the canvas and the audio mix with `MediaRecorder`. A 1-minute video takes about 1 minute to export, so keep the tab open and visible.
 - Live streaming opens an `RTCPeerConnection`, prefers H.264, and POSTs the SDP offer to the WHIP URL. Ending the stream sends `DELETE` to the session URL.
+- Cut silences decodes each clip's audio, measures loudness every 10 ms, and splits the clip around quiet runs. Titles and audio on other tracks are moved to stay in sync.
 - Recording uses `getDisplayMedia` and `getUserMedia`. Screen + camera mode composites both onto a canvas, driven by a Web Worker clock so it keeps drawing while you work in another window.
 
 ## Roadmap ideas
@@ -64,7 +67,7 @@ Stream keys are never stored. The chosen service and its URL are remembered in y
 - Frame-accurate offline export with WebCodecs
 - Transitions and fades
 - Auto captions
-- Saving projects locally (IndexedDB)
+- Export presets for X, TikTok and Reels, and GIF export
 
 Issues and pull requests are welcome.
 
