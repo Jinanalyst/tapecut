@@ -11,7 +11,7 @@ Open the editor: https://tapecut.reframepost.net/
 - **Cut silences** in one click: finds the pauses in your narration and removes them, with an automatic threshold, adjustable minimum pause and breathing room, and full undo
 - **Autosave**: your project and media are kept in the browser (IndexedDB) and restored when you come back
 - **Clean microphone sound**: plug in any mic or phone earphones and Tapecut switches to it. Maximum (AI) noise removal (RNNoise plus the browser's suppressor) and an Enhance voice chain (EQ, gate, compressor, limiter), with a level meter and a 5-second test
-- **Share** the finished video through the system share sheet or to X, LinkedIn and Reddit, with an optional "Made with Tapecut" badge
+- **Share** the finished video through the system share sheet or to X, LinkedIn and Reddit. Exports have no watermark
 - **Voiceover**: narrate over the timeline while it plays
 - **Import** video, photos and audio (drag and drop works)
 - **Timeline** with video, text and audio tracks: trim by dragging edges, split at the playhead, reorder clips, undo and redo

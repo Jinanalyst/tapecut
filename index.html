@@ -441,7 +441,6 @@ function paint(t){
   const h=P?clipAt(t):frameAt(t);
   if(h){const m=M(h.c.m);if(m.kind==='image'||m.el.readyState>=2)fit(m.el,m.w,m.h)}
   drawTexts(t);
-  if(badge&&P&&P.exp)drawBadge();
 }
 function show(t){
   const h=frameAt(t);
@@ -935,27 +934,7 @@ function compose(scr,cam){
 /* export */
 const card=$('card');
 function setProg(p){const b=$('pb');if(b)b.style.width=Math.min(100,p*100).toFixed(1)+'%'}
-let badge=false;
-function drawBadge(){
-  const k=cv.height/720,fs=Math.max(11,17*k),pad=fs*.55,txt='Made with Tapecut';
-  X.font=`700 ${fs}px Figtree, system-ui, sans-serif`;X.textBaseline='middle';X.textAlign='left';
-  const icon=fs*1.3,w=X.measureText(txt).width+icon+pad*3,h=fs*1.9,x=cv.width-w-fs,y=cv.height-h-fs;
-  X.fillStyle='rgba(10,11,14,.62)';X.beginPath();X.roundRect?X.roundRect(x,y,w,h,h/2):X.rect(x,y,w,h);X.fill();
-  const ix=x+pad,iy=y+(h-icon*.62)/2;X.fillStyle='#ff5a36';X.fillRect(ix,iy,icon,icon*.62);
-  X.fillStyle='#0f1115';for(const cx of[ix+icon*.3,ix+icon*.7]){X.beginPath();X.arc(cx,iy+icon*.31,icon*.13,0,Math.PI*2);X.fill()}
-  X.fillStyle='#fff';X.fillText(txt,ix+icon+pad*.8,y+h/2);
-}
-function openExport(){
-  if(!S.clips.length&&!S.texts.length)return toast('Add a video clip or photo first');
-  if(recS||L)return;stopPlay();
-  const keep=store.get('badge')!=='off';
-  card.innerHTML=`<h3>Export video</h3><p>${cv.width}×${cv.height} · ${fmt(total()).slice(0,5)} long. Export runs in real time, so a 1-minute video takes about 1 minute.</p>
-  <label class="chk"><input type="checkbox" id="xbadge"${keep?' checked':''}> Add a small “Made with Tapecut” badge <small style="color:var(--mute)">— helps keep Tapecut free</small></label>
-  <div class="row"><button id="xc">Cancel</button><button id="xgo" class="pri">Export</button></div>`;
-  $('ov').hidden=false;
-  $('xc').onclick=()=>{$('ov').hidden=true};
-  $('xgo').onclick=()=>{badge=$('xbadge').checked;store.set('badge',badge?'on':'off');exportVideo()};
-}
+function openExport(){if(recS||L)return;exportVideo()}
 async function exportVideo(){
   if(!S.clips.length&&!S.texts.length)return toast('Add a video clip or photo first');
   if(recS)return;
@@ -971,7 +950,7 @@ async function exportVideo(){
   $('ov').hidden=false;pushAds();
   $('cx').onclick=()=>{cancelled=true;stopPlay();mr.stop()};
   mr.ondataavailable=e=>e.data.size&&ch.push(e.data);
-  mr.onstop=()=>{vs.getTracks().forEach(t=>t.stop());badge=false;paint(S.t);if(cancelled){$('ov').hidden=true;return}done(new Blob(ch,{type:mt.split(';')[0]}),mp4)};
+  mr.onstop=()=>{vs.getTracks().forEach(t=>t.stop());paint(S.t);if(cancelled){$('ov').hidden=true;return}done(new Blob(ch,{type:mt.split(';')[0]}),mp4)};
   mr.start(250);
   play(0,true);P.onEnd=()=>setTimeout(()=>mr.state!=='inactive'&&mr.stop(),200);
 }
