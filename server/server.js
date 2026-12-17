@@ -1,0 +1,316 @@
+// Tapecut API: credit keys, Polar one-time credit packs, and AI stock search
+// (Claude Opus picks the shots, Pexels supplies the footage).
+// Runs as a Node.js app on Hostinger. Secrets come from environment variables only.
+import express from 'express';
+import crypto from 'node:crypto';
+import { Readable } from 'node:stream';
+import { openStore } from './store.js';
+
+const env = (k, d = '') => process.env[k] ?? d;
+const CFG = {
+  port: +env('PORT', 3000),
+  origins: env('ALLOWED_ORIGINS', 'https://tapecut.reframepost.net').split(',').map(s => s.trim()).filter(Boolean),
+  site: env('SITE_URL', 'https://tapecut.reframepost.net'),
+  // Polar: one product, one-time price
+  polarToken: env('POLAR_ACCESS_TOKEN'),
+  polarApi: env('POLAR_API', 'https://api.polar.sh'),           // https://sandbox-api.polar.sh for testing
+  polarProduct: env('POLAR_PRODUCT_ID'),
+  polarWebhookSecret: env('POLAR_WEBHOOK_SECRET'),
+  packCredits: +env('PACK_CREDITS', 400),
+  packPrice: env('PACK_PRICE_LABEL', '$29'),
+  // AI + footage
+  anthropicKey: env('ANTHROPIC_API_KEY'),
+  anthropicApi: env('ANTHROPIC_API', 'https://api.anthropic.com'),
+  model: env('CLAUDE_MODEL', 'claude-opus-5-5'),
+  pexelsKey: env('PEXELS_API_KEY'),
+  pexelsApi: env('PEXELS_API', 'https://api.pexels.com'),
+  // free trial
+  trialCredits: +env('TRIAL_CREDITS', 3),
+  trialDailyCap: +env('TRIAL_DAILY_CAP', 300),      // bounds the cost of free credits per day
+  ipSalt: env('IP_SALT', 'tapecut'),
+};
+// Opus 5.5 list prices, USD per token (for the usage log)
+const PRICE = { in: 4 / 1e6, out: 20 / 1e6, cacheRead: 0.2 / 1e6, cacheWrite: 5 / 1e6 };
+
+const store = await openStore();
+const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', true);
+
+/* ---------- CORS ---------- */
+app.use((req, res, next) => {
+  const o = req.headers.origin;
+  if (o && (CFG.origins.includes(o) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o))) {
+    res.setHeader('Access-Control-Allow-Origin', o);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Max-Age', '600');
+  }
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  next();
+});
+
+/* ---------- helpers ---------- */
+const sha = s => crypto.createHash('sha256').update(s).digest('hex');
+const newKey = () => 'tc_' + crypto.randomBytes(18).toString('base64url');
+const keyHashOf = req => {
+  const m = /^Bearer\s+(tc_[A-Za-z0-9_-]{16,64})$/.exec(req.headers.authorization || '');
+  return m ? sha(m[1]) : null;
+};
+const fail = (res, code, error, extra = {}) => res.status(code).json({ error, ...extra });
+const ipHash = req => sha(CFG.ipSalt + '|' + (req.ip || ''));
+// tiny per-key rate limit: 12 searches a minute
+const hits = new Map();
+function limited(id, max = 12) {
+  const now = Date.now(), arr = (hits.get(id) || []).filter(t => now - t < 60000);
+  arr.push(now); hits.set(id, arr);
+  return arr.length > max;
+}
+
+app.get('/api/health', (req, res) => res.json({
+  ok: true, store: store.kind,
+  ready: { polar: !!(CFG.polarToken && CFG.polarProduct), webhook: !!CFG.polarWebhookSecret, claude: !!CFG.anthropicKey, pexels: !!CFG.pexelsKey },
+  pack: { credits: CFG.packCredits, price: CFG.packPrice },
+}));
+
+/* ---------- Polar webhook (raw body; registered before the JSON parser) ---------- */
+// Standard Webhooks: v1,<base64 HMAC-SHA256 of "id.timestamp.body">. Polar secrets made before
+// 8 Sep 2026 use the UTF-8 bytes of the whole whsec_ string as the key; newer ones the base64-decoded part.
+function verifyPolar(raw, h, secret) {
+  const id = h['webhook-id'], ts = h['webhook-timestamp'], sig = h['webhook-signature'];
+  if (!secret || !id || !ts || !sig) return false;
+  const t = Number(ts);
+  if (!Number.isFinite(t) || Math.abs(Date.now() / 1000 - t) > 300) return false;
+  const content = Buffer.from(`${id}.${Math.floor(t)}.${raw.toString('utf8')}`);
+  const keys = [Buffer.from(secret, 'utf8')];
+  const rest = secret.startsWith('whsec_') ? secret.slice(6) : secret;
+  try { const d = Buffer.from(rest, 'base64'); if (d.length && !d.equals(keys[0])) keys.push(d); } catch {}
+  for (const part of String(sig).split(' ')) {
+    const [v, s] = part.split(',', 2);
+    if (v !== 'v1' || !s) continue;
+    const got = Buffer.from(s, 'base64');
+    for (const k of keys) {
+      const want = crypto.createHmac('sha256', k).update(content).digest();
+      if (got.length === want.length && crypto.timingSafeEqual(got, want)) return true;
+    }
+  }
+  return false;
+}
+async function polar(path, init = {}) {
+  const r = await fetch(CFG.polarApi + path, {
+    ...init, headers: { Authorization: 'Bearer ' + CFG.polarToken, 'Content-Type': 'application/json', ...(init.headers || {}) },
+  });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error('polar ' + r.status), { status: r.status, body });
+  return body;
+}
+// Credit a paid checkout once, whichever arrives first: the webhook or the buyer's return.
+async function grantForCheckout(checkout, source) {
+  if (!checkout || checkout.status !== 'succeeded') return { granted: false, reason: 'not_paid' };
+  const kh = checkout.metadata && checkout.metadata.tc_key;
+  if (!kh || !/^[a-f0-9]{64}$/.test(kh)) return { granted: false, reason: 'no_key' };
+  if (CFG.polarProduct && checkout.product_id && checkout.product_id !== CFG.polarProduct) return { granted: false, reason: 'other_product' };
+  const granted = await store.grant('checkout:' + checkout.id, kh, CFG.packCredits, source, checkout.customer_email || null);
+  return { granted, keyHash: kh };
+}
+app.post('/api/polar/webhook', express.raw({ type: '*/*', limit: '1mb' }), async (req, res) => {
+  if (!verifyPolar(req.body, req.headers, CFG.polarWebhookSecret)) return res.sendStatus(403);
+  let ev; try { ev = JSON.parse(req.body.toString('utf8')); } catch { return res.sendStatus(400); }
+  try {
+    if (ev.type === 'order.paid') {
+      const order = ev.data || {};
+      let checkout = null;
+      if (order.checkout_id) checkout = await polar('/v1/checkouts/' + encodeURIComponent(order.checkout_id));
+      if (checkout) {
+        const r = await grantForCheckout(checkout, 'webhook');
+        console.log('order.paid', order.id, JSON.stringify({ granted: r.granted, reason: r.reason }));
+      }
+    } else if (ev.type === 'order.refunded') {
+      const order = ev.data || {};
+      if (order.checkout_id) {
+        const checkout = await polar('/v1/checkouts/' + encodeURIComponent(order.checkout_id));
+        const kh = checkout.metadata && checkout.metadata.tc_key;
+        if (kh) await store.revoke('checkout:' + checkout.id, kh);
+      }
+    }
+    res.sendStatus(202);
+  } catch (e) {
+    console.error('webhook', e.message);
+    res.sendStatus(500); // Polar retries
+  }
+});
+
+app.use(express.json({ limit: '32kb' }));
+
+/* ---------- credit keys ---------- */
+// A key is a bearer token kept in the browser. New keys get a small free trial, once per IP per day.
+app.post('/api/key/new', async (req, res) => {
+  const key = newKey(), kh = sha(key);
+  let credits = 0;
+  if (CFG.trialCredits > 0 && await store.takeTrial(ipHash(req), CFG.trialDailyCap)) credits = CFG.trialCredits;
+  await store.createKey(kh, credits);
+  res.json({ key, credits, trial: credits > 0 });
+});
+app.get('/api/credits', async (req, res) => {
+  const kh = keyHashOf(req); if (!kh) return fail(res, 401, 'missing_key');
+  const credits = await store.balance(kh);
+  if (credits === null) return fail(res, 404, 'unknown_key');
+  res.json({ credits });
+});
+
+/* ---------- checkout ---------- */
+app.post('/api/checkout', async (req, res) => {
+  const kh = keyHashOf(req); if (!kh) return fail(res, 401, 'missing_key');
+  if (await store.balance(kh) === null) return fail(res, 404, 'unknown_key');
+  if (!CFG.polarToken || !CFG.polarProduct) return fail(res, 503, 'payments_not_configured');
+  try {
+    const c = await polar('/v1/checkouts/', {
+      method: 'POST',
+      body: JSON.stringify({
+        products: [CFG.polarProduct],
+        success_url: CFG.site + '/?checkout_id={CHECKOUT_ID}',
+        return_url: CFG.site + '/',
+        metadata: { tc_key: kh },   // the key's hash, never the key itself
+      }),
+    });
+    res.json({ url: c.url });
+  } catch (e) {
+    console.error('checkout', e.message, JSON.stringify(e.body || {}).slice(0, 300));
+    fail(res, 502, 'checkout_failed');
+  }
+});
+// The buyer lands back with ?checkout_id=… ; credit right away instead of waiting for the webhook.
+app.get('/api/checkout/confirm', async (req, res) => {
+  const id = String(req.query.checkout_id || '');
+  if (!/^[A-Za-z0-9_-]{6,80}$/.test(id)) return fail(res, 400, 'bad_checkout');
+  if (!CFG.polarToken) return fail(res, 503, 'payments_not_configured');
+  try {
+    const c = await polar('/v1/checkouts/' + encodeURIComponent(id));
+    const r = await grantForCheckout(c, 'return');
+    const kh = keyHashOf(req);
+    const credits = kh && r.keyHash === kh ? await store.balance(kh) : null;
+    res.json({ status: c.status, credited: r.granted || r.reason === undefined, credits });
+  } catch (e) {
+    fail(res, e.status === 404 ? 404 : 502, 'confirm_failed');
+  }
+});
+
+/* ---------- AI stock search ---------- */
+async function claude(system, user, maxTokens) {
+  const r = await fetch(CFG.anthropicApi + '/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': CFG.anthropicKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model: CFG.model, max_tokens: maxTokens,
+      system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
+      messages: [{ role: 'user', content: user }],
+    }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error('claude ' + r.status + ' ' + (j.error && j.error.type || ''));
+  const text = (j.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
+  const u = j.usage || {};
+  const cost = (u.input_tokens || 0) * PRICE.in + (u.output_tokens || 0) * PRICE.out
+    + (u.cache_read_input_tokens || 0) * PRICE.cacheRead + (u.cache_creation_input_tokens || 0) * PRICE.cacheWrite;
+  return { text, usage: u, cost };
+}
+function json(text) {
+  const s = text.indexOf('{'), e = text.lastIndexOf('}');
+  if (s < 0 || e <= s) throw new Error('no json');
+  return JSON.parse(text.slice(s, e + 1));
+}
+const SYS_QUERIES = `You turn a video creator's description of a shot into stock-footage searches for the Pexels video library.
+Return only JSON: {"queries":["...","...","..."],"orientation":"landscape|portrait|square|any"}.
+Rules: 3 queries, each 2 to 5 plain English words that a stock videographer would use as a title (concrete subjects, actions, places, light, camera move). Vary them: one literal, one broader, one alternative angle. Translate non-English input. No brand names, no real people's names. Use "any" unless the user asks for vertical or square.`;
+const SYS_PICK = `You are a video editor choosing B-roll. You get the creator's request and numbered candidate stock clips (title, length, size).
+Return only JSON: {"picks":[{"n":<candidate number>,"why":"<max 12 words>"}]} with the best 6 candidates, best first, that literally show what was asked. Prefer clips long enough to cut (5 s or more) and the requested orientation. Skip candidates that do not match.`;
+const slugTitle = url => {
+  const m = /\/video\/([a-z0-9-]+?)-\d+\/?$/.exec(url || '');
+  return m ? m[1].replace(/-/g, ' ') : '';
+};
+function pickFiles(v) {
+  const mp4 = (v.video_files || []).filter(f => /mp4/.test(f.file_type || '') && f.link);
+  const by = (a, b) => (a.width || 0) - (b.width || 0);
+  const sd = mp4.filter(f => (f.width || 0) <= 960).sort(by).pop() || mp4.sort(by)[0];
+  const hd = mp4.filter(f => (f.width || 0) <= 1920 && (f.height || 0) <= 1920).sort(by).pop() || sd;
+  return { preview: sd && sd.link, file: hd && hd.link, w: hd && hd.width, h: hd && hd.height };
+}
+app.post('/api/stock/search', async (req, res) => {
+  const kh = keyHashOf(req); if (!kh) return fail(res, 401, 'missing_key');
+  const prompt = String((req.body && req.body.prompt) || '').trim().slice(0, 400);
+  const orient = String((req.body && req.body.orientation) || 'any');
+  if (prompt.length < 2) return fail(res, 400, 'empty_prompt');
+  if (!CFG.anthropicKey || !CFG.pexelsKey) return fail(res, 503, 'search_not_configured');
+  if (limited(kh)) return fail(res, 429, 'slow_down');
+  // reserve one credit; refunded if anything below fails
+  if (!await store.spend(kh, 1)) {
+    const bal = await store.balance(kh);
+    return fail(res, bal === null ? 404 : 402, bal === null ? 'unknown_key' : 'no_credits', { credits: bal || 0 });
+  }
+  let cost = 0;
+  try {
+    const q = await claude(SYS_QUERIES, `Shot: ${prompt}\nProject orientation: ${orient}`, 300);
+    cost += q.cost;
+    const plan = json(q.text);
+    const queries = (plan.queries || []).map(String).filter(Boolean).slice(0, 3);
+    if (!queries.length) throw new Error('no queries');
+    const o = ['landscape', 'portrait', 'square'].includes(plan.orientation) ? plan.orientation
+      : ['landscape', 'portrait', 'square'].includes(orient) ? orient : '';
+    const seen = new Map();
+    await Promise.all(queries.map(async qq => {
+      const u = new URL(CFG.pexelsApi + '/v1/videos/search');
+      u.searchParams.set('query', qq); u.searchParams.set('per_page', '10'); u.searchParams.set('size', 'medium');
+      if (o) u.searchParams.set('orientation', o);
+      const r = await fetch(u, { headers: { Authorization: CFG.pexelsKey } });
+      if (!r.ok) throw new Error('pexels ' + r.status);
+      const j = await r.json();
+      for (const v of j.videos || []) if (!seen.has(v.id)) seen.set(v.id, v);
+    }));
+    const cands = [...seen.values()].slice(0, 24);
+    if (!cands.length) {
+      await store.refund(kh, 1);
+      return res.json({ results: [], queries, credits: await store.balance(kh), refunded: true });
+    }
+    const list = cands.map((v, i) => `${i + 1}. ${slugTitle(v.url) || 'untitled'} | ${v.duration}s | ${v.width}x${v.height}`).join('\n');
+    const p = await claude(SYS_PICK, `Request: ${prompt}\nOrientation wanted: ${o || 'any'}\nCandidates:\n${list}`, 500);
+    cost += p.cost;
+    let picks = [];
+    try { picks = (json(p.text).picks || []).filter(x => cands[x.n - 1]); } catch {}
+    if (!picks.length) picks = cands.slice(0, 6).map((_, i) => ({ n: i + 1, why: '' }));
+    const results = picks.slice(0, 6).map(x => {
+      const v = cands[x.n - 1], f = pickFiles(v);
+      return { id: v.id, title: slugTitle(v.url), why: String(x.why || '').slice(0, 120), duration: v.duration, thumb: v.image,
+        preview: f.preview, file: f.file, width: f.w || v.width, height: f.h || v.height,
+        author: v.user && v.user.name, authorUrl: v.user && v.user.url, pexelsUrl: v.url };
+    }).filter(r => r.file);
+    await store.logUsage(kh, 'stock', cost);
+    res.json({ results, queries, credits: await store.balance(kh) });
+  } catch (e) {
+    await store.refund(kh, 1);
+    if (cost) await store.logUsage(kh, 'stock_failed', cost);
+    console.error('search', e.message);
+    fail(res, 502, 'search_failed', { credits: await store.balance(kh) });
+  }
+});
+
+// Footage proxy so the browser can load Pexels files into the editor (CORS). Pexels hosts only.
+const FILE_HOSTS = new Set(['videos.pexels.com', 'player.vimeo.com']);
+const TEST_HOST = process.env.NODE_ENV !== 'production' ? env('TEST_FILE_HOST') : ''; // local tests only
+app.get('/api/stock/file', async (req, res) => {
+  let u; try { u = new URL(String(req.query.u || '')); } catch { return fail(res, 400, 'bad_url'); }
+  const testOk = TEST_HOST && u.host === TEST_HOST;
+  if (!testOk && (u.protocol !== 'https:' || !FILE_HOSTS.has(u.hostname))) return fail(res, 400, 'host_not_allowed');
+  try {
+    const r = await fetch(u, { redirect: 'follow' });
+    const finalHost = new URL(r.url).hostname;
+    if (!r.ok || !(testOk || FILE_HOSTS.has(finalHost) || finalHost.endsWith('.vimeocdn.com') || finalHost.endsWith('.pexels.com'))) return fail(res, 502, 'fetch_failed');
+    res.setHeader('Content-Type', r.headers.get('content-type') || 'video/mp4');
+    const len = r.headers.get('content-length'); if (len) res.setHeader('Content-Length', len);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    Readable.fromWeb(r.body).pipe(res);
+  } catch (e) { fail(res, 502, 'fetch_failed'); }
+});
+
+app.use((req, res) => fail(res, 404, 'not_found'));
+app.listen(CFG.port, () => console.log(`tapecut-api on :${CFG.port} (store: ${store.kind})`));

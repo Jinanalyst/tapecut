@@ -93,6 +93,7 @@ select{background:var(--pan2);border:1px solid var(--line);border-radius:8px;pad
   <aside class="bin">
     <h2>Media</h2>
     <label class="imp">Import files<span>Video, images or audio — or drop them anywhere</span><input type="file" id="file" multiple accept="video/*,image/*,audio/*"></label>
+    <button id="stockb" class="stockb"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.6"/></svg><span>Find stock footage <small>AI</small></span><b id="credb"></b></button>
     <div id="mlist"></div>
     <p class="note">Everything runs in your browser. Your files are never uploaded.</p>
     <div id="adbin"></div>
@@ -200,6 +201,23 @@ select{background:var(--pan2);border:1px solid var(--line);border-radius:8px;pad
 .card details{margin-top:14px;font-size:14px;color:var(--mute)}.card summary{cursor:pointer;color:var(--ink);font-weight:600}
 .card details li{margin:4px 0}
 .card audio{width:100%;margin-top:10px}
+.stockb{width:100%;margin-top:10px;justify-content:flex-start;background:var(--pan2)}.stockb span{flex:1;text-align:left;font-weight:600}
+.stockb small{font-size:11px;color:var(--acc);border:1px solid var(--acc);border-radius:5px;padding:0 4px;margin-left:4px}
+.stockb b{font-size:12px;color:var(--mute);font-weight:600}
+.card.wide{width:min(860px,100%)}
+.sbar{display:flex;gap:8px;flex-wrap:wrap}.sbar select{width:auto;flex:none}.sbar button{flex:none}.sbar input{flex:1 1 260px;background:var(--pan2);border:1px solid var(--line);border-radius:8px;padding:9px;font-size:16px}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:700;border-radius:99px;padding:3px 10px;background:var(--pan2);border:1px solid var(--line)}
+.sgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;margin-top:14px}
+.sres{background:var(--pan2);border:1px solid var(--line);border-radius:10px;overflow:hidden;display:flex;flex-direction:column}
+.sres .pv{position:relative;aspect-ratio:16/9;background:#000 center/cover}.sres video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.sres .dur{position:absolute;right:6px;bottom:6px;background:rgba(0,0,0,.7);color:#fff;font-size:12px;border-radius:5px;padding:1px 6px}
+.sres .meta{padding:8px 10px;font-size:13px;flex:1}.sres .meta b{display:block;text-transform:capitalize}.sres .meta i{font-style:normal;color:var(--mute);display:block;margin-top:2px}
+.sres .meta a{color:var(--mute)}.sres button{margin:0 10px 10px;justify-content:center}
+.skel{aspect-ratio:16/9;border-radius:10px;background:linear-gradient(90deg,var(--pan2),#262a33,var(--pan2));background-size:200% 100%;animation:sk 1.2s infinite}
+@keyframes sk{to{background-position:-200% 0}}
+.pay{text-align:center}.pay .big{font-size:40px;font-weight:800;margin:6px 0}.pay ul{text-align:left;margin:14px auto;max-width:380px;padding-left:20px;color:var(--ink)}.pay li{margin:6px 0}
+.pexels{font-size:12px;color:var(--mute);margin-top:12px}.pexels a{color:var(--mute)}
+.kbox{display:flex;gap:8px;flex-wrap:wrap}.kbox code{flex:1;background:var(--pan2);border:1px solid var(--line);border-radius:8px;padding:9px;font-size:13px;overflow-wrap:anywhere}
 a.btn{display:inline-flex;align-items:center;min-height:38px;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--pan2);color:var(--ink);text-decoration:none;font-weight:600}
 a.btn:hover{border-color:#3b4250}a.btn:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 #dock{position:fixed;right:16px;bottom:16px;z-index:15;background:var(--pan);border:1px solid var(--line);border-radius:14px;padding:10px;width:280px;box-shadow:0 12px 40px rgba(0,0,0,.5)}
@@ -976,6 +994,122 @@ async function share(blob,name,url){
   $('cpy').onclick=async()=>{try{await navigator.clipboard.writeText(CAPTION);toast('Caption copied')}catch(e){toast('Copy failed — select the text and copy it')}};
 }
 
+/* AI stock footage: Claude Opus writes the searches and picks the shots, Pexels supplies the video.
+   Credits live on the Tapecut API (server/); the browser keeps only a credit key. */
+let API_BASE='https://tapecut-api.reframepost.net';
+try{API_BASE=localStorage.getItem('tapecut.api')||API_BASE}catch(e){}
+const STOCK={key:store.get('key'),credits:null,pack:{credits:400,price:'$29'},last:null};
+async function api(path,o={}){
+  const h={...(o.body?{'Content-Type':'application/json'}:{}),...(STOCK.key?{Authorization:'Bearer '+STOCK.key}:{})};
+  let r;try{r=await fetch(API_BASE+path,{method:o.method||'GET',headers:h,body:o.body?JSON.stringify(o.body):undefined})}
+  catch(e){throw Object.assign(new Error('offline'),{code:'offline'})}
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok)throw Object.assign(new Error(j.error||('HTTP '+r.status)),{code:j.error||'http',status:r.status,data:j});
+  return j;
+}
+function setCredits(n){STOCK.credits=n;const t=n==null?'':n+(n===1?' credit':' credits');$('credb').textContent=t;const c=$('scred');if(c)c.textContent=t}
+async function ensureKey(){
+  if(STOCK.key){try{setCredits((await api('/api/credits')).credits);return}catch(e){if(e.code!=='unknown_key')throw e;STOCK.key=''}}
+  const j=await api('/api/key/new',{method:'POST'});STOCK.key=j.key;store.set('key',j.key);setCredits(j.credits);
+  if(j.trial)toast(`You have ${j.credits} free AI search${j.credits===1?'':'es'} to try it out`);
+}
+const stockErr=e=>e.code==='offline'?'Can’t reach the Tapecut server. Stock search works on tapecut.reframepost.net with an internet connection.'
+  :e.code==='search_not_configured'||e.code==='payments_not_configured'?'Stock search is being set up — try again soon.'
+  :e.code==='slow_down'?'Too many searches at once — wait a moment.'
+  :e.code==='empty_prompt'?'Describe the shot you need.':'Search failed — your credit was not used. Try again.';
+function openStock(){
+  if(recS||L||(P&&P.exp))return;stopPlay();
+  const vert=cv.height>cv.width,sq=cv.height===cv.width;
+  card.classList.add('wide');
+  card.innerHTML=`<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h3 style="margin:0;flex:1">Stock footage</h3><span class="chip" id="scred">…</span><button id="sbuy">Get credits</button></div>
+  <p>Describe the shot. Claude finds matching free stock clips and picks the best ones. One search uses one credit.</p>
+  <form class="sbar" id="sform"><input id="sq" maxlength="400" placeholder="e.g. developer typing at night, neon city reflections" autocomplete="off">
+  <select id="sor"><option value="any">Any shape</option><option value="landscape"${!vert&&!sq?' selected':''}>Landscape</option><option value="portrait"${vert?' selected':''}>Vertical</option><option value="square"${sq?' selected':''}>Square</option></select>
+  <button class="pri" id="sgo2">Search · 1 credit</button></form>
+  <div id="sout"></div>
+  <p class="pexels">Videos provided by <a href="https://www.pexels.com" target="_blank" rel="noopener">Pexels</a>. Free to use; credit the creators when you can.</p>
+  <details style="margin-top:8px"><summary>Your credit key</summary><p class="hint">Credits belong to this key. Save it to use your credits in another browser.</p>
+  <div class="kbox"><code id="skey">${esc(STOCK.key||'—')}</code><button id="scopy">Copy</button></div>
+  <form class="sbar" id="srest" style="margin-top:8px"><input id="sknew" placeholder="Paste a credit key (tc_…)" autocomplete="off" spellcheck="false"><button>Use key</button></form></details>
+  <div class="row"><button id="sclose">Close</button></div>`;
+  $('ov').hidden=false;$('sq').focus();
+  if(STOCK.last)renderStock(STOCK.last);
+  $('sclose').onclick=closeCard;
+  $('sbuy').onclick=()=>openPaywall();
+  $('scopy').onclick=async()=>{try{await navigator.clipboard.writeText(STOCK.key);toast('Credit key copied')}catch(e){toast('Select the key and copy it')}};
+  $('srest').onsubmit=async e=>{e.preventDefault();const k=$('sknew').value.trim();if(!/^tc_[A-Za-z0-9_-]{16,64}$/.test(k))return toast('That doesn’t look like a credit key');
+    const old=STOCK.key;STOCK.key=k;try{setCredits((await api('/api/credits')).credits);store.set('key',k);$('skey').textContent=k;toast('Credit key restored')}catch(err){STOCK.key=old;toast(err.code==='unknown_key'?'Key not found':stockErr(err))}};
+  $('sform').onsubmit=e=>{e.preventDefault();runStock()};
+  ensureKey().then(()=>{if($('skey'))$('skey').textContent=STOCK.key}).catch(e=>{$('sout').innerHTML=`<p class="err">${esc(stockErr(e))}</p>`});
+}
+function closeCard(){card.classList.remove('wide');$('ov').hidden=true}
+async function runStock(){
+  const q=$('sq').value.trim();if(q.length<2)return toast('Describe the shot you need');
+  $('sgo2').disabled=true;$('sout').innerHTML=`<div class="sgrid">${'<div class="skel"></div>'.repeat(6)}</div><p class="hint">Claude is searching and choosing shots…</p>`;
+  try{
+    if(!STOCK.key)await ensureKey();
+    const j=await api('/api/stock/search',{method:'POST',body:{prompt:q,orientation:$('sor').value}});
+    setCredits(j.credits);STOCK.last={q,...j};renderStock(STOCK.last);
+  }catch(e){
+    if(e.code==='no_credits'){setCredits(0);$('sout').innerHTML='';openPaywall();}
+    else{if(e.data&&e.data.credits!=null)setCredits(e.data.credits);$('sout').innerHTML=`<p class="err">${esc(stockErr(e))}</p>`}
+  }finally{const b=$('sgo2');if(b)b.disabled=false}
+}
+function renderStock(r){
+  const o=$('sout');if(!o)return;
+  if(!r.results.length){o.innerHTML=`<p class="hint">No clips matched${r.refunded?' — your credit was refunded':''}. Try describing it differently.</p>`;return}
+  o.innerHTML=`<p class="hint">Searched: ${r.queries.map(esc).join(' · ')}</p><div class="sgrid">${r.results.map((v,i)=>`<div class="sres">
+    <div class="pv" style="background-image:url('${esc(v.thumb)}')" data-i="${i}"><span class="dur">${Math.round(v.duration)}s</span></div>
+    <div class="meta"><b>${esc(v.title||'Stock clip')}</b>${v.why?`<i>${esc(v.why)}</i>`:''}<i>${v.width}×${v.height} · by <a href="${esc(v.authorUrl||v.pexelsUrl)}" target="_blank" rel="noopener">${esc(v.author||'Pexels')}</a> on <a href="${esc(v.pexelsUrl)}" target="_blank" rel="noopener">Pexels</a></i></div>
+    <button data-add="${i}" class="pri">Add to timeline</button></div>`).join('')}</div>`;
+  o.querySelectorAll('.pv').forEach(pv=>{const v=r.results[+pv.dataset.i];
+    pv.onmouseenter=pv.onfocus=()=>{if(pv.querySelector('video')||!v.preview)return;const el=document.createElement('video');el.src=v.preview;el.muted=true;el.loop=true;el.playsInline=true;el.autoplay=true;pv.prepend(el);el.play().catch(()=>{})};
+    pv.onmouseleave=()=>{const el=pv.querySelector('video');if(el){el.pause();el.remove()}}});
+  o.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>addStock(r.results[+b.dataset.add],b));
+}
+async function addStock(v,b){
+  b.disabled=true;const t=b.textContent;b.textContent='Adding…';
+  try{
+    const r=await fetch(API_BASE+'/api/stock/file?u='+encodeURIComponent(v.file));
+    if(!r.ok)throw 0;
+    const blob=await r.blob();
+    const name=(v.title||'stock clip').replace(/[^\w ]+/g,'').slice(0,40).trim()+' (Pexels '+v.id+').mp4';
+    await importFiles([new File([blob],name,{type:'video/mp4'})]);
+    b.textContent='Added';toast('Clip added to the end of your timeline');
+  }catch(e){b.disabled=false;b.textContent=t;toast('Couldn’t download that clip — try another')}
+}
+function openPaywall(){
+  card.classList.remove('wide');
+  card.innerHTML=`<div class="pay"><h3>Get more AI stock searches</h3>
+  <p>${STOCK.credits?`You have ${STOCK.credits} credits left.`:'You’re out of credits.'}</p>
+  <div class="big">${STOCK.pack.credits} credits · ${STOCK.pack.price}</div><p>One-time payment. No subscription.</p>
+  <ul><li>${STOCK.pack.credits} searches: describe a shot, get the best matching clips</li><li>Claude Opus writes the searches and picks the footage</li><li>Free-to-use stock video, ready for YouTube</li><li>Credits are kept on your credit key</li></ul>
+  <p class="err" id="perr" hidden></p>
+  <div class="row" style="justify-content:center"><button id="pc">Not now</button><button id="pbuy" class="pri">Buy ${STOCK.pack.credits} credits · ${STOCK.pack.price}</button></div>
+  <p class="hint">Secure checkout by Polar. Taxes may apply.</p></div>`;
+  $('ov').hidden=false;
+  $('pc').onclick=closeCard;
+  $('pbuy').onclick=async()=>{const b=$('pbuy');b.disabled=true;b.textContent='Opening checkout…';
+    try{if(!STOCK.key)await ensureKey();const j=await api('/api/checkout',{method:'POST'});store.set('pending','1');location.href=j.url}
+    catch(e){b.disabled=false;b.textContent=`Buy ${STOCK.pack.credits} credits · ${STOCK.pack.price}`;$('perr').textContent=stockErr(e).replace('Search failed — your credit was not used. Try again.','Checkout couldn’t open. Try again in a moment.');$('perr').hidden=false}};
+}
+/* back from Polar checkout: ?checkout_id=… */
+async function checkoutReturn(){
+  const id=new URLSearchParams(location.search).get('checkout_id');if(!id)return;
+  history.replaceState(null,'',location.pathname+location.hash);
+  toast('Confirming your payment…');
+  for(let i=0;i<10;i++){
+    try{const j=await api('/api/checkout/confirm?checkout_id='+encodeURIComponent(id));
+      if(j.credits!=null&&j.credited){setCredits(j.credits);store.set('pending','');toast(`Payment received — you now have ${j.credits} credits`);return}
+      if(j.status==='failed'||j.status==='expired'){toast('The payment didn’t go through');return}}
+    catch(e){}
+    await new Promise(r=>setTimeout(r,2000));
+  }
+  toast('Payment is still processing — your credits will appear shortly');
+}
+api('/api/health').then(h=>{if(h.pack)STOCK.pack=h.pack}).catch(()=>{});
+if(STOCK.key)api('/api/credits').then(j=>setCredits(j.credits)).catch(()=>{});
+
 /* ads: paste your AdSense IDs to turn them on (nothing loads while these are empty) */
 const ADS={client:'',slots:{export:'',bin:''}}; /* e.g. client:'ca-pub-1234567890123456', slots:{export:'1234567890',bin:'0987654321'} */
 function adHTML(slot){return ADS.client&&slot?`<ins class="adsbygoogle" style="display:block;margin-top:16px;min-height:90px" data-ad-client="${esc(ADS.client)}" data-ad-slot="${esc(slot)}" data-ad-format="auto" data-full-width-responsive="true"></ins>`:''}
@@ -1020,11 +1154,11 @@ addEventListener('keydown',e=>{
 });
 {let lw=0;new ResizeObserver(()=>{const w=$('ts').clientWidth;if(w!==lw){lw=w;requestAnimationFrame(renderTL)}}).observe($('ts'))}
 $('scr').onclick=openRecord;$('scr2').onclick=openRecord;
-$('micb').onclick=openMicPanel;$('live').onclick=openLive;$('dstop').onclick=stopLive;$('sil').onclick=openSilence;
+$('stockb').onclick=openStock;$('micb').onclick=openMicPanel;$('live').onclick=openLive;$('dstop').onclick=stopLive;$('sil').onclick=openSilence;
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 addEventListener('beforeunload',e=>{if(L||recS){e.preventDefault();e.returnValue=''}});
 if(ADS.client&&ADS.slots.bin){$('adbin').innerHTML=adHTML(ADS.slots.bin);pushAds()}
-renderAll();paint(0);restore();
+renderAll();paint(0);restore();checkoutReturn();
 }
 </script>
 </body>
