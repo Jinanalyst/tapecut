@@ -4,6 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Tapecut — free video editor</title>
+<meta name="description" content="Tapecut is a free, open source video editor that runs in your browser. Record your screen and camera with narration, trim clips, add titles, export MP4 or go live. No install, no sign-up, no upload.">
+<link rel="canonical" href="https://tapecut.reframepost.net/">
+<link rel="alternate" type="text/markdown" href="https://tapecut.reframepost.net/index.md">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@graph":[
+{"@type":"Organization","@id":"https://reframepost.net/#organization","name":"Chain Labs","legalName":"Chain Labs (체인랩스)","alternateName":"체인랩스","url":"https://reframepost.net","email":"support@reframepost.site","sameAs":["https://x.com/chainlabstory","https://github.com/Jinanalyst"],"contactPoint":{"@type":"ContactPoint","contactType":"customer support","email":"support@reframepost.site","url":"https://reframepost.net/contact"}},
+{"@type":"WebSite","@id":"https://tapecut.reframepost.net/#website","name":"Tapecut","url":"https://tapecut.reframepost.net/","inLanguage":"en","publisher":{"@id":"https://reframepost.net/#organization"}},
+{"@type":"SoftwareApplication","name":"Tapecut","url":"https://tapecut.reframepost.net/","description":"Free, open source video editor that runs entirely in the browser: record screen, camera and narration, trim and split clips on a timeline, add text titles and voiceovers, export MP4, and stream live over WHIP to Twitch, Restream or Cloudflare Stream. Files never leave the device.","applicationCategory":"MultimediaApplication","operatingSystem":"Web browser","isAccessibleForFree":true,"license":"https://opensource.org/licenses/MIT","sameAs":["https://github.com/Jinanalyst/tapecut"],"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"publisher":{"@id":"https://reframepost.net/#organization"}}
+]}
+</script>
 <meta name="claude:search" content="Tapecut is a free, open source video editor that runs entirely in the browser. People record their screen, camera or both with microphone narration, import video, image and audio files, trim and split clips on a timeline, add text titles, record voiceovers, export the result as an MP4, cut silences automatically, and go live to Twitch, Restream or any WHIP server straight from the browser. Dark editor layout with a media bin, preview canvas, inspector and multi-track timeline, similar to CapCut or Clipchamp.">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
@@ -25,14 +35,14 @@ h2{font-size:13px;color:var(--mute);font-weight:600;margin:0 0 10px}
 
 <style>
 .top{display:flex;align-items:center;gap:12px;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--pan);flex-wrap:wrap}
-.brand{display:flex;align-items:center;gap:9px;font-weight:800;font-size:19px;letter-spacing:-.01em}
+.brand{display:flex;align-items:center;gap:9px;font-weight:800;font-size:19px;letter-spacing:-.01em;margin:0;line-height:inherit}
 .brand small{font-weight:600;font-size:12px;color:var(--mute);border:1px solid var(--line);border-radius:99px;padding:2px 8px}
 .top .sp{flex:1}
 .top label{display:flex;align-items:center;gap:6px;color:var(--mute);font-size:13px}
 select{background:var(--pan2);border:1px solid var(--line);border-radius:8px;padding:7px 8px;min-height:38px;font-size:16px}
 </style>
 <header class="top">
-  <div class="brand"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="5" width="24" height="16" rx="4" fill="#ff5a36"/><circle cx="8.5" cy="13" r="3.2" fill="#0f1115"/><circle cx="17.5" cy="13" r="3.2" fill="#0f1115"/><path d="M8.5 16.2h9" stroke="#0f1115" stroke-width="1.6"/></svg>Tapecut <small>free · open source</small></div>
+  <h1 class="brand"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="5" width="24" height="16" rx="4" fill="#ff5a36"/><circle cx="8.5" cy="13" r="3.2" fill="#0f1115"/><circle cx="17.5" cy="13" r="3.2" fill="#0f1115"/><path d="M8.5 16.2h9" stroke="#0f1115" stroke-width="1.6"/></svg>Tapecut <small>free · open source</small></h1>
   <span class="sp"></span>
   <span id="sv" style="font-size:12px;color:var(--mute)" title="Your project is saved in this browser"></span>
   <label>Size <select id="res"><option value="auto">Match first clip</option><option value="1920x1080">1080p 16:9</option><option value="1280x720">720p 16:9</option><option value="1080x1920">Vertical 9:16</option><option value="1080x1080">Square 1:1</option></select></label>
@@ -144,6 +154,21 @@ select{background:var(--pan2);border:1px solid var(--line);border-radius:8px;pad
     </div></div>
   </div>
 </section>
+<style>
+.foot{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;padding:6px 14px;border-top:1px solid var(--line);background:var(--bg);font-size:12px;color:var(--mute)}
+.foot a{color:var(--mute);text-decoration:none}.foot a:hover,.foot a:focus-visible{color:var(--ink);text-decoration:underline}
+.foot .sp{flex:1}
+</style>
+<footer class="foot">
+  <span>Tapecut by <a href="https://reframepost.net/about">Chain Labs</a></span>
+  <span class="sp"></span>
+  <a href="https://reframepost.net/about">About</a>
+  <a href="https://reframepost.net/contact">Contact</a>
+  <a href="mailto:support@reframepost.site">support@reframepost.site</a>
+  <a href="https://reframepost.net/terms">Terms</a>
+  <a href="https://reframepost.net/privacy">Privacy</a>
+  <a href="https://github.com/Jinanalyst/tapecut">Source on GitHub</a>
+</footer>
 
 <style>
 #ov{position:fixed;inset:0;background:rgba(5,6,8,.78);display:grid;place-items:center;z-index:20;padding:16px}

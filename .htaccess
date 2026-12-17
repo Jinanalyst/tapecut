@@ -1,0 +1,17 @@
+# Serve .md files as Markdown
+AddType "text/markdown; charset=utf-8" .md
+
+# Homepage: serve the Markdown version to clients that ask for text/markdown
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{HTTP_ACCEPT} text/markdown [NC]
+  RewriteRule ^(index\.html)?$ /index.md [L]
+</IfModule>
+
+# Advertise llms.txt and the Markdown alternate on the homepage
+<IfModule mod_headers.c>
+  <FilesMatch "^index\.(html|md)$">
+    Header set Link "<https://tapecut.reframepost.net/index.md>; rel=\"alternate\"; type=\"text/markdown\", <https://tapecut.reframepost.net/llms.txt>; rel=\"describedby\"; type=\"text/plain\""
+    Header merge Vary Accept
+  </FilesMatch>
+</IfModule>

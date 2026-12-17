@@ -1,0 +1,16 @@
+# Tapecut
+
+> Tapecut is a free, open source (MIT) video editor that runs entirely in the browser. Record your screen, camera and microphone, trim and split clips on a timeline, cut silences automatically, add text titles and voiceovers, export an MP4, or go live over WHIP. No install, no sign-up, no upload: files never leave the device. Made by Chain Labs.
+
+## Pages
+
+- [Tapecut editor](https://tapecut.reframepost.net/): the editor itself, a single page that runs in the browser
+- [Tapecut in Markdown](https://tapecut.reframepost.net/index.md): what Tapecut does, browser support and how it works, as plain Markdown
+- [Source code](https://github.com/Jinanalyst/tapecut): the GitHub repository, with the README and the MIT license
+
+## Company
+
+- [About Chain Labs](https://reframepost.net/about): the company that makes Tapecut
+- [Contact](https://reframepost.net/contact): support, or email support@reframepost.site
+- [Terms](https://reframepost.net/terms)
+- [Privacy](https://reframepost.net/privacy)
