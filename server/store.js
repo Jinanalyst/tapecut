@@ -144,6 +144,31 @@ export async function openStore() {
       } catch (e) { await c.rollback(); throw e; } finally { c.release(); }
     },
     async logout(th) { await one('DELETE FROM tc_tokens WHERE token_hash = ?', [th]); },
+    async ledgerOfEmail(email) { const r = await one('SELECT key_hash FROM tc_accounts WHERE email = ?', [email]); return r.length ? r[0].key_hash : null; },
+    async createAccount(email, ledger) {
+      await one('INSERT INTO tc_keys (hash, credits, email) VALUES (?, 0, ?)', [ledger, email]);
+      await one('INSERT INTO tc_accounts (email, key_hash) VALUES (?, ?)', [email, ledger]);
+    },
+    async stats() {
+      const q1 = async (sql, a = []) => (await one(sql, a))[0];
+      const usage = await one(`SELECT
+          SUM(created_at > NOW() - INTERVAL 1 DAY) AS s1, SUM(CASE WHEN created_at > NOW() - INTERVAL 1 DAY THEN cost_usd ELSE 0 END) AS c1,
+          SUM(created_at > NOW() - INTERVAL 7 DAY) AS s7, SUM(CASE WHEN created_at > NOW() - INTERVAL 7 DAY THEN cost_usd ELSE 0 END) AS c7,
+          COUNT(*) AS sa, COALESCE(SUM(cost_usd), 0) AS ca FROM tc_usage`);
+      const recent = await one(`SELECT g.created_at, g.credits, g.source, g.revoked, COALESCE(a.email, k.email) AS email
+          FROM tc_grants g LEFT JOIN tc_keys k ON k.hash = g.key_hash LEFT JOIN tc_accounts a ON a.key_hash = g.key_hash
+          ORDER BY g.created_at DESC LIMIT 15`);
+      return {
+        accounts: (await q1('SELECT COUNT(*) AS n FROM tc_accounts')).n,
+        guests: (await q1('SELECT COUNT(*) AS n FROM tc_keys k LEFT JOIN tc_accounts a ON a.key_hash = k.hash WHERE a.email IS NULL')).n,
+        purchases: (await q1("SELECT COUNT(*) AS n FROM tc_grants WHERE id LIKE 'checkout:%' AND revoked = 0")).n,
+        refunds: (await q1("SELECT COUNT(*) AS n FROM tc_grants WHERE id LIKE 'checkout:%' AND revoked = 1")).n,
+        outstanding: +(await q1('SELECT COALESCE(SUM(credits), 0) AS n FROM tc_keys')).n,
+        trialsToday: (await q1('SELECT COUNT(*) AS n FROM tc_trials WHERE day = CURRENT_DATE()')).n,
+        usage: { searches24h: +usage[0].s1 || 0, cost24h: +usage[0].c1 || 0, searches7d: +usage[0].s7 || 0, cost7d: +usage[0].c7 || 0, searches: +usage[0].sa || 0, cost: +usage[0].ca || 0 },
+        recent: recent.map(r => ({ at: r.created_at, credits: r.credits, source: r.source, refunded: !!r.revoked, email: r.email })),
+      };
+    },
   };
 }
 
@@ -156,10 +181,10 @@ function memoryStore() {
     async balance(h) { return keys.has(h) ? keys.get(h) : null; },
     async spend(h, n) { const b = keys.get(h); if (b == null || b < n) return false; keys.set(h, b - n); return true; },
     async refund(h, n) { if (keys.has(h)) keys.set(h, keys.get(h) + n); },
-    async grant(id, h, n) { if (grants.has(id)) return false; grants.set(id, { h, n }); keys.set(h, (keys.get(h) || 0) + n); return true; },
+    async grant(id, h, n, src) { if (grants.has(id)) return false; grants.set(id, { h, n, src }); keys.set(h, (keys.get(h) || 0) + n); return true; },
     async revoke(id, h) { const g = grants.get(id); if (g && !g.r) { g.r = 1; keys.set(h, Math.max(0, (keys.get(h) || 0) - g.n)); } },
     async takeTrial(ip, cap) { const d = day(), k = d + ip; if ([...trials].filter(x => x.startsWith(d)).length >= cap || trials.has(k)) return false; trials.add(k); return true; },
-    async logUsage(h, kind, cost) { usage.push({ h, kind, cost }); },
+    async logUsage(h, kind, cost) { usage.push({ h, kind, cost, t: Date.now() }); },
     async resolve(th) {
       if (keys.has(th)) return { ledger: th, email: this.emailOfSync(th) };
       const t = tokens.get(th); return t ? { ledger: t.ledger, email: t.email, token: true } : null;
@@ -188,5 +213,17 @@ function memoryStore() {
       return { ledger, moved };
     },
     async logout(th) { tokens.delete(th); },
+    async ledgerOfEmail(e) { return accounts.get(e) || null; },
+    async createAccount(e, l) { keys.set(l, 0); accounts.set(e, l); },
+    async stats() {
+      const day = Date.now() - 864e5, week = Date.now() - 7 * 864e5, sum = a => a.reduce((x, u) => x + u.cost, 0);
+      const pur = [...grants.entries()].filter(([id]) => id.startsWith('checkout:'));
+      return { accounts: accounts.size, guests: [...keys.keys()].filter(k => ![...accounts.values()].includes(k)).length,
+        purchases: pur.filter(([, g]) => !g.r).length, refunds: pur.filter(([, g]) => g.r).length,
+        outstanding: [...keys.values()].reduce((a, b) => a + b, 0), trialsToday: trials.size,
+        usage: { searches24h: usage.filter(u => (u.t || 0) > day).length, cost24h: sum(usage.filter(u => (u.t || 0) > day)),
+          searches7d: usage.filter(u => (u.t || 0) > week).length, cost7d: sum(usage.filter(u => (u.t || 0) > week)), searches: usage.length, cost: sum(usage) },
+        recent: [...grants.entries()].slice(-15).reverse().map(([id, g]) => ({ at: null, credits: g.n, source: g.src || 'checkout', refunded: !!g.r, email: this.emailOfSync(g.h) })) };
+    },
   };
 }

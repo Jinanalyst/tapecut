@@ -37,6 +37,8 @@ const CFG = {
   smtpUser: env('SMTP_USER'),
   smtpPass: env('SMTP_PASS'),
   mailFrom: env('MAIL_FROM', ''),
+  // admins: unlimited searches, dashboard, can grant credits. Comma-separated emails.
+  admins: env('ADMIN_EMAILS').split(',').map(s => s.trim().toLowerCase()).filter(Boolean),
 };
 // Opus 5.5 list prices, USD per token (for the usage log)
 const PRICE = { in: 4 / 1e6, out: 20 / 1e6, cacheRead: 0.2 / 1e6, cacheWrite: 5 / 1e6 };
@@ -79,7 +81,7 @@ const bearer = req => {
 async function who(req) {
   const th = bearer(req); if (!th) return null;
   const r = await store.resolve(th);
-  return r ? { ...r, th } : { unknown: true, th };
+  return r ? { ...r, th, admin: !!(r.email && CFG.admins.includes(r.email)) } : { unknown: true, th };
 }
 const fail = (res, code, error, extra = {}) => res.status(code).json({ error, ...extra });
 const ipHash = req => sha(CFG.ipSalt + '|' + (req.ip || ''));
@@ -179,7 +181,7 @@ app.post('/api/key/new', async (req, res) => {
 const me = async (req, res) => {
   const w = await who(req); if (!w) return fail(res, 401, 'missing_key');
   if (w.unknown) return fail(res, 404, 'unknown_key');
-  res.json({ credits: await store.balance(w.ledger), email: w.email || null });
+  res.json({ credits: await store.balance(w.ledger), email: w.email || null, admin: w.admin });
 };
 app.get('/api/credits', me);
 app.get('/api/me', me);
@@ -222,11 +224,37 @@ app.post('/api/auth/verify', async (req, res) => {
   const guest = w && !w.unknown && !w.email ? w.ledger : null;   // only an unowned guest key is merged
   const token = newKey();
   const r = await store.login(email, guest, sha(token), sha('ledger|' + crypto.randomBytes(16).toString('hex')));
-  res.json({ token, email, credits: await store.balance(r.ledger), moved: r.moved });
+  res.json({ token, email, credits: await store.balance(r.ledger), moved: r.moved, admin: CFG.admins.includes(email) });
 });
 app.post('/api/auth/logout', async (req, res) => {
   const th = bearer(req); if (th) await store.logout(th);
   res.json({ ok: true });
+});
+
+/* ---------- admin ---------- */
+async function admin(req, res) {
+  const w = await who(req);
+  if (!w || w.unknown || !w.admin) { fail(res, 403, 'not_admin'); return null; }
+  return w;
+}
+app.get('/api/admin/stats', async (req, res) => {
+  if (!await admin(req, res)) return;
+  const st = await store.stats();
+  const price = parseFloat(String(CFG.packPrice).replace(/[^\d.]/g, '')) || 0;
+  res.json({ ...st, pack: { credits: CFG.packCredits, price: CFG.packPrice }, revenueEstimate: +(st.purchases * price).toFixed(2), model: CFG.model,
+    ready: { polar: !!(CFG.polarToken && CFG.polarProduct), webhook: !!CFG.polarWebhookSecret, claude: !!CFG.anthropicKey, footage: !!provider(), email: !!(CFG.smtpUser && CFG.smtpPass) } });
+});
+// give credits to anyone by email (support, giveaways); creates the account if needed
+app.post('/api/admin/grant', async (req, res) => {
+  if (!await admin(req, res)) return;
+  const email = normEmail(req.body && req.body.email), n = Math.trunc(+(req.body && req.body.credits));
+  if (!EMAIL_RE.test(email)) return fail(res, 400, 'bad_email');
+  if (!Number.isFinite(n) || n < 1 || n > 100000) return fail(res, 400, 'bad_amount');
+  let ledger = await store.ledgerOfEmail(email);
+  if (!ledger) { ledger = sha('ledger|' + crypto.randomBytes(16).toString('hex')); await store.createAccount(email, ledger); }
+  await store.grant('admin:' + crypto.randomBytes(8).toString('hex'), ledger, n, 'admin', email);
+  console.log('admin grant', n, 'credits');
+  res.json({ ok: true, email, credits: await store.balance(ledger) });
 });
 
 /* ---------- checkout ---------- */
@@ -364,9 +392,9 @@ app.post('/api/stock/search', async (req, res) => {
   if (prompt.length < 2) return fail(res, 400, 'empty_prompt');
   const src = provider();
   if (!CFG.anthropicKey || !src) return fail(res, 503, 'search_not_configured');
-  if (limited(kh)) return fail(res, 429, 'slow_down');
-  // reserve one credit; refunded if anything below fails
-  if (!await store.spend(kh, 1)) {
+  if (limited(kh, w.admin ? 30 : 12)) return fail(res, 429, 'slow_down');
+  // reserve one credit (admins search free); refunded if anything below fails
+  if (!w.admin && !await store.spend(kh, 1)) {
     const bal = await store.balance(kh);
     return fail(res, bal === null ? 404 : 402, bal === null ? 'unknown_key' : 'no_credits', { credits: bal || 0 });
   }
@@ -384,7 +412,7 @@ app.post('/api/stock/search', async (req, res) => {
     for (const l of lists) for (const c of l.slice(0, 10)) if (!seen.has(c.id)) seen.set(c.id, c);
     const cands = [...seen.values()].slice(0, 24);
     if (!cands.length) {
-      await store.refund(kh, 1);
+      if (!w.admin) await store.refund(kh, 1);
       return res.json({ results: [], queries, source: src.name, credits: await store.balance(kh), refunded: true });
     }
     const list = cands.map((c, i) => `${i + 1}. ${c.title || 'untitled'} | ${Math.round(c.duration)}s | ${c.width}x${c.height}`).join('\n');
@@ -394,10 +422,10 @@ app.post('/api/stock/search', async (req, res) => {
     try { picks = (json(p.text).picks || []).filter(x => cands[x.n - 1]); } catch {}
     if (!picks.length) picks = cands.slice(0, 6).map((_, i) => ({ n: i + 1, why: '' }));
     const results = picks.slice(0, 6).map(x => ({ ...cands[x.n - 1], why: String(x.why || '').slice(0, 120) }));
-    await store.logUsage(kh, 'stock', cost);
+    await store.logUsage(kh, w.admin ? 'stock_admin' : 'stock', cost);
     res.json({ results, queries, source: src.name, credits: await store.balance(kh) });
   } catch (e) {
-    await store.refund(kh, 1);
+    if (!w.admin) await store.refund(kh, 1);
     if (cost) await store.logUsage(kh, 'stock_failed', cost);
     console.error('search', e.message);
     fail(res, 502, 'search_failed', { credits: await store.balance(kh) });

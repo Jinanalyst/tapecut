@@ -224,6 +224,11 @@ select{background:var(--pan2);border:1px solid var(--line);border-radius:8px;pad
 .card input[type=email]{width:100%;background:var(--pan2);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:16px}
 input.code{width:100%;background:var(--pan2);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:28px;font-weight:800;letter-spacing:.5em;text-align:center;font-variant-numeric:tabular-nums}
 .card .hint a{color:var(--mute)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;margin-top:12px}
+.tile{background:var(--pan2);border:1px solid var(--line);border-radius:10px;padding:12px}.tile span{display:block;font-size:12px;color:var(--mute)}
+.tile b{display:block;font-size:24px;font-weight:800;margin-top:2px;font-variant-numeric:tabular-nums}.tile i{font-style:normal;font-size:12px;color:var(--mute)}
+.atab{width:100%;border-collapse:collapse;font-size:13px}.atab th,.atab td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}.atab th{color:var(--mute);font-weight:600}
+.scroll{overflow-x:auto}
 .kbox{display:flex;gap:8px;flex-wrap:wrap}.kbox code{flex:1;background:var(--pan2);border:1px solid var(--line);border-radius:8px;padding:9px;font-size:13px;overflow-wrap:anywhere}
 a.btn{display:inline-flex;align-items:center;min-height:38px;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--pan2);color:var(--ink);text-decoration:none;font-weight:600}
 a.btn:hover{border-color:#3b4250}a.btn:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
@@ -1015,7 +1020,7 @@ async function api(path,o={}){
   return j;
 }
 function stockAttr(){const f=STOCK.src||{name:'Pixabay',site:'https://pixabay.com'};return `Videos from <a href="${esc(f.site)}" target="_blank" rel="noopener">${esc(f.name)}</a>, free to use. Credit the creators when you can.`}
-function setCredits(n){STOCK.credits=n;const t=n==null?'':n+(n===1?' credit':' credits');$('credb').textContent=t;const c=$('scred');if(c)c.textContent=t}
+function setCredits(n){STOCK.credits=n;const t=STOCK.admin?'Admin · unlimited':n==null?'':n+(n===1?' credit':' credits');$('credb').textContent=t;const c=$('scred');if(c)c.textContent=t}
 async function ensureKey(){
   if(STOCK.key){try{setCredits((await api('/api/credits')).credits);return}catch(e){if(e.code!=='unknown_key')throw e;STOCK.key=''}}
   const j=await api('/api/key/new',{method:'POST'});STOCK.key=j.key;store.set('key',j.key);setCredits(j.credits);
@@ -1033,7 +1038,7 @@ function openStock(){
   <p>Describe the shot. Claude finds matching free stock clips and picks the best ones. One search uses one credit.</p>
   <form class="sbar" id="sform"><input id="sq" maxlength="400" placeholder="e.g. developer typing at night, neon city reflections" autocomplete="off">
   <select id="sor"><option value="any">Any shape</option><option value="landscape"${!vert&&!sq?' selected':''}>Landscape</option><option value="portrait"${vert?' selected':''}>Vertical</option><option value="square"${sq?' selected':''}>Square</option></select>
-  <button class="pri" id="sgo2">Search · 1 credit</button></form>
+  <button class="pri" id="sgo2">Search · ${STOCK.admin?'free (admin)':'1 credit'}</button></form>
   <div id="sout"></div>
   <p class="pexels" id="sattr">${stockAttr()}</p>
   ${STOCK.email?`<p class="hint">Signed in as <b>${esc(STOCK.email)}</b> · your credits are saved to your account.</p>`:`<p class="hint"><button id="slog" style="min-height:32px;padding:4px 10px">Log in</button> to keep your credits on every device.</p>`}
@@ -1146,7 +1151,7 @@ function openLogin(then){
     c.oninput=()=>{c.value=c.value.replace(/\D/g,'').slice(0,6);if(c.value.length===6)$('lf2').requestSubmit()};
     $('lf2').onsubmit=async e=>{e.preventDefault();const b=$('lgo3');if(b.disabled)return;b.disabled=true;b.textContent='Logging in…';
       try{const j=await api('/api/auth/verify',{method:'POST',body:{email,code:c.value}});
-        clearInterval(timer);STOCK.key=j.token;store.set('key',j.token);STOCK.email=j.email;setCredits(j.credits);updateLoginBtn();
+        clearInterval(timer);STOCK.key=j.token;store.set('key',j.token);STOCK.email=j.email;STOCK.admin=!!j.admin;setCredits(j.credits);updateLoginBtn();
         toast(j.moved?`Logged in. ${j.moved} credits moved to your account`:`Logged in as ${j.email}`);
         if(then)then();else closeCard();}
       catch(err){b.disabled=false;b.textContent='Log in';$('lerr3').textContent=authErr(err);$('lerr3').hidden=false;c.select()}};
@@ -1156,18 +1161,41 @@ function openLogin(then){
 function openAccount(){
   card.classList.remove('wide');
   card.innerHTML=`<div class="pay"><span class="av" style="width:44px;height:44px;font-size:20px">${esc(STOCK.email[0].toUpperCase())}</span>
-  <p style="margin-top:10px;color:var(--ink)">${esc(STOCK.email)}</p><div class="big">${STOCK.credits==null?'…':STOCK.credits} credits</div>
+  <p style="margin-top:10px;color:var(--ink)">${esc(STOCK.email)}${STOCK.admin?' · <b style="color:var(--acc)">Admin</b>':''}</p><div class="big">${STOCK.admin?'Unlimited':(STOCK.credits==null?'…':STOCK.credits)+' credits'}</div>
   <p>Your credits are saved to this email and work on any device where you log in.</p>
-  <div class="row" style="justify-content:center"><button id="aout">Log out</button><button id="aclose">Close</button><button id="abuy" class="pri">Get credits</button></div></div>`;
+  <div class="row" style="justify-content:center"><button id="aout">Log out</button><button id="aclose">Close</button>${STOCK.admin?'<button id="aadm" class="pri">Admin dashboard</button>':'<button id="abuy" class="pri">Get credits</button>'}</div></div>`;
   $('ov').hidden=false;
-  $('aclose').onclick=closeCard;$('abuy').onclick=()=>openPaywall();
+  $('aclose').onclick=closeCard;if($('abuy'))$('abuy').onclick=()=>openPaywall();if($('aadm'))$('aadm').onclick=openAdmin;
   $('aout').onclick=async()=>{try{await api('/api/auth/logout',{method:'POST'})}catch(e){}
-    STOCK.key='';store.set('key','');STOCK.email=null;setCredits(null);updateLoginBtn();closeCard();toast('Logged out');
+    STOCK.key='';store.set('key','');STOCK.email=null;STOCK.admin=false;setCredits(null);updateLoginBtn();closeCard();toast('Logged out');
     ensureKey().catch(()=>{})};
 }
 $('loginb').onclick=()=>{if(recS||L||(P&&P.exp))return;STOCK.email?openAccount():openLogin()};
-if(STOCK.key)api('/api/me').then(j=>{STOCK.email=j.email||null;setCredits(j.credits);updateLoginBtn()}).catch(()=>{});
+if(STOCK.key)api('/api/me').then(j=>{STOCK.email=j.email||null;STOCK.admin=!!j.admin;setCredits(j.credits);updateLoginBtn()}).catch(()=>{});
 
+/* admin dashboard: sales, usage cost, credit grants */
+async function openAdmin(){
+  card.classList.add('wide');
+  card.innerHTML=`<h3>Admin dashboard</h3><p>Loading…</p>`;$('ov').hidden=false;
+  let d;try{d=await api('/api/admin/stats')}catch(e){card.innerHTML=`<h3>Admin dashboard</h3><p class="err">${esc(e.code==='not_admin'?'This account is not an admin.':stockErr(e))}</p><div class="row"><button id="adx">Close</button></div>`;$('adx').onclick=closeCard;return}
+  const usd=n=>'$'+(+n).toFixed(n<1?3:2),tile=(k,v,sub='')=>`<div class="tile"><span>${k}</span><b>${v}</b>${sub?`<i>${sub}</i>`:''}</div>`;
+  const u=d.usage,ready=Object.entries(d.ready).map(([k,v])=>`<span class="chip" style="${v?'':'border-color:#6b2a1e;color:#ffb3a3'}">${v?'✓':'✕'} ${esc(k)}</span>`).join(' ');
+  card.innerHTML=`<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h3 style="margin:0;flex:1">Admin dashboard</h3><button id="adr">Refresh</button><button id="adx">Close</button></div>
+  <p class="hint">Setup: ${ready}</p>
+  <div class="tiles">${tile('Revenue (est.)','$'+(+d.revenueEstimate).toFixed(2),`${d.purchases} × ${esc(d.pack.price)}${d.refunds?` · ${d.refunds} refunded`:''}`)}
+  ${tile('AI cost · 24 h',usd(u.cost24h),`${u.searches24h} searches`)}${tile('AI cost · 7 days',usd(u.cost7d),`${u.searches7d} searches`)}
+  ${tile('AI cost · all time',usd(u.cost),`${u.searches} searches`)}${tile('Accounts',d.accounts,`${d.guests} guest keys`)}
+  ${tile('Unused credits',d.outstanding,`free trials today: ${d.trialsToday}`)}</div>
+  <h3 style="font-size:16px;margin-top:18px">Recent credit grants</h3>
+  <div class="scroll"><table class="atab"><tr><th>When</th><th>Who</th><th>Credits</th><th>How</th></tr>${d.recent.length?d.recent.map(r=>`<tr><td>${r.at?esc(new Date(r.at).toLocaleString()):'—'}</td><td>${esc(r.email||'guest')}</td><td>${r.credits}</td><td>${esc(r.refunded?'refunded':r.source)}</td></tr>`).join(''):'<tr><td colspan="4">No purchases yet</td></tr>'}</table></div>
+  <h3 style="font-size:16px;margin-top:18px">Give credits</h3>
+  <form class="sbar" id="agf"><input type="email" id="age" placeholder="customer@email.com" required><input id="agn" type="number" min="1" max="100000" value="50" style="flex:0 0 110px"><button class="pri">Give</button></form>
+  <p class="hint">Creates the account if it doesn’t exist yet. They see the credits after logging in with that email.</p>`;
+  $('adx').onclick=closeCard;$('adr').onclick=openAdmin;
+  $('agf').onsubmit=async e=>{e.preventDefault();const em=$('age').value.trim(),n=+$('agn').value;
+    try{const j=await api('/api/admin/grant',{method:'POST',body:{email:em,credits:n}});toast(`Gave ${n} credits to ${j.email} (now ${j.credits})`);openAdmin()}
+    catch(err){toast(err.code==='bad_email'?'Enter a valid email':err.code==='bad_amount'?'Enter 1 to 100000 credits':'Couldn’t give credits')}};
+}
 /* back from Polar checkout: ?checkout_id=… */
 async function checkoutReturn(){
   const id=new URLSearchParams(location.search).get('checkout_id');if(!id)return;

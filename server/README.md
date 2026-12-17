@@ -20,6 +20,8 @@ The editor itself stays a static site; only stock search and payments use this s
 | POST | `/api/auth/start` | `{email}` → emails a 6-digit code (one per 45 s, six an hour) |
 | POST | `/api/auth/verify` | `{email, code}` → login token; merges the caller's guest credits |
 | POST | `/api/auth/logout` | Revokes the login token |
+| GET | `/api/admin/stats` | Admins: accounts, purchases, revenue estimate, AI cost, recent grants |
+| POST | `/api/admin/grant` | Admins: `{email, credits}` gives credits (creates the account if needed) |
 | POST | `/api/stock/search` | `{prompt, orientation}` → picked clips, spends 1 credit |
 | GET | `/api/stock/file?u=` | Streams a stock video file |
 | POST | `/api/checkout` | Creates a Polar checkout for the key |
@@ -39,6 +41,7 @@ The editor itself stays a static site; only stock search and payments use this s
 | `DATABASE_URL` or `DB_HOST`/`DB_PORT`/`DB_NAME`/`DB_USER`/`DB_PASSWORD` | yes | MySQL. Tables are created on start |
 | `SMTP_USER`, `SMTP_PASS` | yes | Mailbox that sends login codes, e.g. `support@reframepost.net` |
 | `SMTP_HOST`, `SMTP_PORT`, `MAIL_FROM` | | Default `smtp.hostinger.com`, `465`, `Tapecut <SMTP_USER>` |
+| `ADMIN_EMAILS` | | Comma-separated admin emails: unlimited searches, dashboard, can give credits |
 | `NODE_ENV` | | `production` refuses to run without a database |
 | `ALLOWED_ORIGINS` | | Comma-separated editor origins (default `https://tapecut.reframepost.net`) |
 | `SITE_URL` | | Where checkout returns (default `https://tapecut.reframepost.net`) |
