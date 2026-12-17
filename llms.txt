@@ -1,6 +1,6 @@
 # Tapecut
 
-> Tapecut is a free, open source (MIT) video editor that runs entirely in the browser. Record your screen, camera and microphone, trim and split clips on a timeline, cut silences automatically, add text titles and voiceovers, export an MP4, or go live over WHIP. No install, no sign-up, no upload: files never leave the device. Made by Chain Labs.
+> Tapecut is a free, open source (MIT) video editor that runs entirely in the browser. Record your screen, camera and microphone, trim and split clips on a timeline, cut silences automatically, remove microphone noise with AI, add text titles and voiceovers, export and share an MP4, or go live over WHIP. No install, no sign-up, no upload: files never leave the device. Made by Chain Labs.
 
 ## Pages
 
