@@ -6,6 +6,7 @@ Record your screen with narration, trim it, add titles and export an MP4. There 
 ## Features
 
 - **Record** your screen, your camera, or your screen with a camera bubble, with microphone narration and optional tab or system sound
+- **Go live** from the browser to Twitch, Restream (then on to YouTube, Instagram, Kick…), Cloudflare Stream or any WHIP server, with no OBS. Stream your screen, your camera, both, or your edited timeline, and save a copy to the timeline when you end
 - **Voiceover**: narrate over the timeline while it plays
 - **Import** video, photos and audio (drag and drop works)
 - **Timeline** with video, text and audio tracks: trim by dragging edges, split at the playhead, reorder clips, undo
@@ -28,6 +29,19 @@ To put it online, upload `index.html` to any static host (GitHub Pages, Netlify,
 
 Screen, camera and microphone recording need a **secure context**: serve the page over `https://` or from `localhost`. Opening the file directly from disk or inside a sandboxed iframe blocks them.
 
+## Going live
+
+Tapecut streams with **WHIP** (WebRTC-HTTP Ingestion Protocol, RFC 9725), the one live protocol a browser can send without a relay server. It sends H.264 video and Opus audio.
+
+| Destination | What to enter |
+|---|---|
+| Twitch | Your stream key (Creator dashboard → Settings → Stream). The WHIP URL is filled in for you |
+| YouTube, Instagram, Kick and others | These only accept RTMP, which browsers can't send. Stream to **Restream** over WHIP and let it forward to them. Enter Restream's WHIP URL and token |
+| Cloudflare Stream | The live input's WebRTC publish URL |
+| Your own server | Any WHIP endpoint: LiveKit, Janus, MediaMTX, OvenMediaEngine, Dolby Millicast… |
+
+Stream keys are never stored. The chosen service and its URL are remembered in your browser's local storage.
+
 ## Browser support
 
 | Browser | Edit | Record | Export |
@@ -42,6 +56,7 @@ Screen, camera and microphone recording need a **secure context**: serve the pag
 - The preview is a `<canvas>`. Clips, photos and titles are drawn onto it frame by frame.
 - Audio is mixed with the Web Audio API.
 - Export plays the timeline in real time and records the canvas and the audio mix with `MediaRecorder`. A 1-minute video takes about 1 minute to export, so keep the tab open and visible.
+- Live streaming opens an `RTCPeerConnection`, prefers H.264, and POSTs the SDP offer to the WHIP URL. Ending the stream sends `DELETE` to the session URL.
 - Recording uses `getDisplayMedia` and `getUserMedia`. Screen + camera mode composites both onto a canvas, driven by a Web Worker clock so it keeps drawing while you work in another window.
 
 ## Roadmap ideas

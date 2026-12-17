@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Tapecut — free video editor</title>
-<meta name="claude:search" content="Tapecut is a free, open source video editor that runs entirely in the browser. People record their screen, camera or both with microphone narration, import video, image and audio files, trim and split clips on a timeline, add text titles, record voiceovers, and export the result as an MP4. Dark editor layout with a media bin, preview canvas, inspector and multi-track timeline, similar to CapCut or Clipchamp.">
+<meta name="claude:search" content="Tapecut is a free, open source video editor that runs entirely in the browser. People record their screen, camera or both with microphone narration, import video, image and audio files, trim and split clips on a timeline, add text titles, record voiceovers, export the result as an MP4, and go live to Twitch, Restream or any WHIP server straight from the browser. Dark editor layout with a media bin, preview canvas, inspector and multi-track timeline, similar to CapCut or Clipchamp.">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
@@ -36,6 +36,7 @@ select{background:var(--pan2);border:1px solid var(--line);border-radius:8px;pad
   <span class="sp"></span>
   <label>Size <select id="res"><option value="auto">Match first clip</option><option value="1920x1080">1080p 16:9</option><option value="1280x720">720p 16:9</option><option value="1080x1920">Vertical 9:16</option><option value="1080x1080">Square 1:1</option></select></label>
   <button id="undo" title="Undo (Ctrl+Z)">Undo</button>
+  <button id="live" title="Stream live to Twitch, Restream and more"><span class="dot"></span>Go live</button>
   <button id="exp" class="pri">Export MP4</button>
 </header>
 
@@ -152,14 +153,30 @@ select{background:var(--pan2);border:1px solid var(--line);border-radius:8px;pad
 .card .row{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}
 .opts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:12px}
 .opt input{position:absolute;opacity:0}.opt span{display:flex;align-items:center;justify-content:center;text-align:center;min-height:56px;border:1.5px solid var(--line);border-radius:10px;padding:8px;font-weight:600;cursor:pointer;background:var(--pan2)}
+.opt span{flex-direction:column;gap:2px}
 .opt input:checked+span{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}.opt input:focus-visible+span{outline:2px solid var(--acc);outline-offset:2px}
 .chk{display:flex;gap:8px;align-items:center;margin:8px 0;color:var(--ink);font-size:14px}.chk input{accent-color:var(--acc);width:18px;height:18px}
 .card .hint{font-size:13px;margin:10px 0 0}
+.card{max-height:calc(100dvh - 32px);overflow:auto}
+.card .fl{display:block;font-size:13px;color:var(--mute);margin:12px 0 4px}
+.card input[type=text],.card input[type=password],.card input[type=url]{width:100%;background:var(--pan2);border:1px solid var(--line);border-radius:8px;padding:9px;font-size:16px}
+.opts.two{grid-template-columns:repeat(2,minmax(0,1fr))}.opts.four{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media(max-width:560px){.opts,.opts.four{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.err{color:#ff8c7a;font-size:14px;margin:10px 0 0}
+#dock{position:fixed;right:16px;bottom:16px;z-index:15;background:var(--pan);border:1px solid var(--line);border-radius:14px;padding:10px;width:280px;box-shadow:0 12px 40px rgba(0,0,0,.5)}
+#dock[hidden]{display:none}
+#dock video{width:100%;aspect-ratio:16/9;background:#000;border-radius:8px;display:block}
+#dock .lr{display:flex;align-items:center;gap:8px;margin:8px 0}
+#dock .lv{background:var(--acc);color:#fff;font-weight:800;font-size:12px;border-radius:5px;padding:2px 7px}
+#dock .lv.wait{background:#555}
+#dock #dt{font-variant-numeric:tabular-nums;font-weight:600}#dock #ds{color:var(--mute);font-size:12px;margin-left:auto;text-align:right}
+#dock button{width:100%;justify-content:center;background:#3a1a14;border-color:#6b2a1e;color:#ffb3a3;font-weight:700}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#fff;color:#111;border-radius:10px;padding:10px 16px;font-weight:600;z-index:30;max-width:90vw;opacity:0;pointer-events:none;transition:opacity .2s}
 #toast.on{opacity:1}
 </style>
 <div id="ov" hidden><div class="card" id="card"></div></div>
 <div id="toast" role="status"></div>
+<div id="dock" hidden><video id="dv" muted playsinline autoplay></video><div class="lr"><span class="lv wait" id="dl2">CONNECTING</span><span id="dt">00:00</span><span id="ds"></span></div><button id="dstop">End stream</button></div>
 
 <script>
 {
@@ -450,36 +467,151 @@ function openRecord(){
   $('rc').onclick=()=>{$('ov').hidden=true};
   $('rgo').onclick=startCapture;
 }
-async function startCapture(){
-  const src=card.querySelector('input[name=src]:checked').value,mic=$('rmic').checked,sys=$('rsys').checked;
-  $('ov').hidden=true;
+/* sources shared by recording and live: src = screen | cam | both | timeline */
+async function openSources(src,mic,sys){
   const got=[];let scr=null,cam=null,mc=null;
-  const stopStreams=()=>got.forEach(s=>s.getTracks().forEach(t=>t.stop()));
   try{
-    if(src!=='cam'){scr=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:30},audio:sys});got.push(scr)}
-    if(src!=='screen'){cam=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720}}});got.push(cam)}
+    if(src==='screen'||src==='both'){scr=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:30},audio:sys});got.push(scr)}
+    if(src==='cam'||src==='both'){cam=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720}}});got.push(cam)}
     if(mic){mc=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});got.push(mc)}
-  }catch(e){stopStreams();return toast(e&&e.name==='NotAllowedError'?'Recording was cancelled or blocked by the browser.':'Could not start recording: '+(e&&e.message||'unknown error'))}
+  }catch(e){got.forEach(s=>s.getTracks().forEach(t=>t.stop()));throw e}
   ensureAC();await ac.resume();
-  const mix=ac.createMediaStreamDestination(),srcs=[];
-  for(const s of[scr,mc])if(s&&s.getAudioTracks().length){const n=ac.createMediaStreamSource(s);n.connect(mix);srcs.push(n)}
+  const mix=ac.createMediaStreamDestination(),nodes=[];
+  for(const s of[scr,mc])if(s&&s.getAudioTracks().length){const n=ac.createMediaStreamSource(s);n.connect(mix);nodes.push(n)}
+  let tl=false;if(src==='timeline'){master.connect(mix);tl=true}
   let comp=null,vt;
-  if(src==='both'){comp=compose(scr,cam);vt=comp.track}else vt=(scr||cam).getVideoTracks()[0];
-  const out=new MediaStream([vt,...(srcs.length?mix.stream.getAudioTracks():[])]);
+  if(src==='both'){comp=compose(scr,cam);vt=comp.track}
+  else if(src==='timeline'){paint(S.t);vt=cv.captureStream(30).getVideoTracks()[0]}
+  else vt=(scr||cam).getVideoTracks()[0];
+  const hasA=nodes.length||tl;
+  const out=new MediaStream([vt,...(hasA?mix.stream.getAudioTracks():[])]);
+  const lead=(scr||cam)?(scr||cam).getVideoTracks()[0]:null;
+  const close=()=>{got.forEach(s=>s.getTracks().forEach(t=>t.stop()));comp&&comp.stop();nodes.forEach(n=>n.disconnect());if(tl){try{master.disconnect(mix)}catch(e){}}if(src==='timeline')vt.stop()};
+  return{out,lead,close};
+}
+const mediaErr=e=>e&&e.name==='NotAllowedError'?'Access was cancelled or blocked by the browser.':'Could not start: '+(e&&e.message||'unknown error');
+function recorderFor(stream,onDone){
   const mt=pickType(RTYPES),ch=[];
-  let mr;
-  try{mr=new MediaRecorder(out,mt?{mimeType:mt,videoBitsPerSecond:6e6}:{})}catch(e){stopStreams();comp&&comp.stop();return toast('This browser cannot record this source.')}
+  const mr=new MediaRecorder(stream,mt?{mimeType:mt,videoBitsPerSecond:6e6}:{});
   mr.ondataavailable=e=>e.data.size&&ch.push(e.data);
-  const stop=()=>{if(mr.state!=='inactive')mr.stop()};
-  (scr||cam).getVideoTracks()[0].addEventListener('ended',stop);
   mr.onstop=async()=>{
-    stopStreams();comp&&comp.stop();srcs.forEach(n=>n.disconnect());endRecUI();
+    if(onDone)onDone();
     if(!ch.length)return toast('Nothing was recorded');
     const type=(mr.mimeType||mt||'video/webm').split(';')[0],n=S.media.filter(m=>m.cap).length+1;
     const f=new File(ch,`Recording ${n}.${type.includes('mp4')?'mp4':'webm'}`,{type});
-    S.t=vidEnd();await importFiles([f],true);seekTo(clipStart(S.clips[S.clips.length-1]));toast('Recording added to your timeline');
+    S.t=vidEnd();await importFiles([f],true);if(S.clips.length)seekTo(clipStart(S.clips[S.clips.length-1]));toast('Recording added to your timeline');
   };
+  return mr;
+}
+async function startCapture(){
+  const src=card.querySelector('input[name=src]:checked').value,mic=$('rmic').checked,sys=$('rsys').checked;
+  $('ov').hidden=true;
+  let s;try{s=await openSources(src,mic,sys)}catch(e){return toast(mediaErr(e))}
+  let mr;try{mr=recorderFor(s.out,()=>{s.close();endRecUI()})}catch(e){s.close();return toast('This browser cannot record this source.')}
+  s.lead.addEventListener('ended',()=>{if(mr.state!=='inactive')mr.stop()});
   mr.start(500);startRecUI(mr);
+}
+
+/* live streaming over WHIP (RFC 9725) */
+const PLAT={
+  twitch:{name:'Twitch',url:'https://g.webrtc.live-video.net:4443/v2/offer',key:'Stream key',
+    hint:'Find it in Twitch → Creator dashboard → Settings → Stream → Primary stream key.'},
+  restream:{name:'Restream',sub:'YouTube, Instagram, Kick…',key:'Bearer token',
+    hint:'YouTube, Instagram and most other sites only accept RTMP, which a browser can’t send. Restream accepts WHIP from the browser and forwards it to them. Copy the WHIP URL and token from your Restream account.'},
+  cloudflare:{name:'Cloudflare Stream',key:null,
+    hint:'Paste the live input’s WebRTC publish URL. The URL itself is the secret.'},
+  custom:{name:'Custom WHIP',sub:'LiveKit, MediaMTX…',key:'Bearer token (optional)',
+    hint:'Any WHIP endpoint works: LiveKit, Janus, MediaMTX, OvenMediaEngine, Dolby Millicast and others.'}};
+let L=null;
+const store={get(k){try{return localStorage.getItem('tapecut.'+k)||''}catch(e){return''}},set(k,v){try{localStorage.setItem('tapecut.'+k,v)}catch(e){}}};
+function openLive(){
+  if(L)return;if(recS||(P&&P.exp))return;stopPlay();
+  if(!window.RTCPeerConnection)return toast('This browser can’t stream live. Try Chrome, Edge, Firefox or Safari.');
+  const plat=store.get('plat')||'twitch',canScreen=!!(navigator.mediaDevices&&navigator.mediaDevices.getDisplayMedia),hasTL=S.clips.length||S.texts.length;
+  card.innerHTML=`<h3>Go live</h3><p>Stream straight from your browser. No OBS, nothing to install.</p>
+  <span class="fl">Stream to</span>
+  <div class="opts two">${Object.entries(PLAT).map(([k,v])=>`<label class="opt"><input type="radio" name="plat" value="${k}"${k===plat?' checked':''}><span>${v.name}${v.sub?`<br><small style="font-weight:400;color:var(--mute)">${v.sub}</small>`:''}</span></label>`).join('')}</div>
+  <div id="urlw"><label class="fl" for="lurl">WHIP URL</label><input type="url" id="lurl" autocomplete="off" spellcheck="false" placeholder="https://…"></div>
+  <div id="keyw"><label class="fl" for="lkey" id="lkl">Stream key</label><input type="password" id="lkey" autocomplete="off" spellcheck="false"></div>
+  <p class="hint" id="lhint"></p>
+  <span class="fl">What to show</span>
+  <div class="opts four">${[['screen','Screen',canScreen],['cam','Camera',1],['both','Screen + camera',canScreen],['timeline','My edit',hasTL]].map(([v,l,ok],i)=>`<label class="opt"><input type="radio" name="lsrc" value="${v}"${ok?'':' disabled'}${v===(canScreen?'screen':'cam')?' checked':''}><span>${l}</span></label>`).join('')}</div>
+  <label class="chk"><input type="checkbox" id="lmic" checked> Microphone</label>
+  <label class="chk"><input type="checkbox" id="lsys" checked> Tab or system sound (if the browser offers it)</label>
+  <label class="chk"><input type="checkbox" id="lrec" checked> Save a copy to my timeline when the stream ends</label>
+  <p class="err" id="lerr" hidden></p>
+  <div class="row"><button id="lc">Cancel</button><button id="lgo" class="pri"><span class="dot" style="background:#fff"></span>Go live</button></div>`;
+  const sync=()=>{const k=card.querySelector('input[name=plat]:checked').value,p=PLAT[k];
+    $('urlw').hidden=k==='twitch';$('keyw').hidden=!p.key;if(p.key)$('lkl').textContent=p.key;$('lhint').textContent=p.hint;
+    $('lurl').value=k==='twitch'?p.url:store.get('url.'+k)};
+  card.querySelectorAll('input[name=plat]').forEach(r=>r.onchange=sync);sync();
+  $('ov').hidden=false;
+  $('lc').onclick=()=>{$('ov').hidden=true};
+  $('lgo').onclick=goLive;
+}
+async function whipPublish(url,token,stream){
+  const pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}],bundlePolicy:'max-bundle'});
+  for(const t of stream.getTracks()){
+    const tr=pc.addTransceiver(t,{direction:'sendonly',streams:[stream]});
+    if(t.kind==='video'&&tr.setCodecPreferences&&window.RTCRtpSender&&RTCRtpSender.getCapabilities){
+      const cs=RTCRtpSender.getCapabilities('video').codecs,h=cs.filter(c=>/h264/i.test(c.mimeType));
+      if(h.length)tr.setCodecPreferences([...h,...cs.filter(c=>!/h264/i.test(c.mimeType))]);
+    }
+  }
+  await pc.setLocalDescription(await pc.createOffer());
+  await new Promise(r=>{if(pc.iceGatheringState==='complete')return r();const tm=setTimeout(r,2500);pc.addEventListener('icegatheringstatechange',()=>{if(pc.iceGatheringState==='complete'){clearTimeout(tm);r()}})});
+  const headers={'Content-Type':'application/sdp'};if(token)headers.Authorization='Bearer '+token;
+  let res;
+  try{res=await fetch(url,{method:'POST',headers,body:pc.localDescription.sdp})}
+  catch(e){pc.close();throw new Error('Could not reach the server. Check the URL, or the service may not allow browser streaming.')}
+  if(!res.ok){pc.close();throw new Error(res.status===401||res.status===403?'The stream key or token was rejected.':'The server answered '+res.status+'.')}
+  const loc=res.headers.get('Location'),session=loc?new URL(loc,res.url||url).href:null;
+  await pc.setRemoteDescription({type:'answer',sdp:await res.text()});
+  for(const s of pc.getSenders())if(s.track&&s.track.kind==='video'){try{const p=s.getParameters();p.encodings=p.encodings&&p.encodings.length?p.encodings:[{}];p.encodings[0].maxBitrate=4500000;await s.setParameters(p)}catch(e){}}
+  return{pc,session,headers:token?{Authorization:'Bearer '+token}:{}};
+}
+async function goLive(){
+  const plat=card.querySelector('input[name=plat]:checked').value,p=PLAT[plat];
+  const url=(plat==='twitch'?p.url:$('lurl').value).trim(),token=p.key?$('lkey').value.trim():'';
+  const src=card.querySelector('input[name=lsrc]:checked').value,mic=$('lmic').checked,sys=$('lsys').checked,keep=$('lrec').checked;
+  const err=m=>{$('lerr').textContent=m;$('lerr').hidden=false};
+  if(!/^https:\/\//i.test(url)&&!/^http:\/\/(localhost|127\.0\.0\.1)/i.test(url))return err('Enter the https:// WHIP URL from your streaming service.');
+  if(plat==='twitch'&&!token)return err('Paste your Twitch stream key.');
+  store.set('plat',plat);if(plat!=='twitch')store.set('url.'+plat,url);
+  $('lgo').disabled=true;$('lgo').lastChild.textContent='Connecting…';
+  let s;try{s=await openSources(src,mic,sys)}catch(e){$('lgo').disabled=false;$('lgo').lastChild.textContent='Go live';return err(mediaErr(e))}
+  let w;try{w=await whipPublish(url,token,s.out)}catch(e){s.close();$('lgo').disabled=false;$('lgo').lastChild.textContent='Go live';return err(e.message)}
+  $('ov').hidden=true;
+  L={...w,s,t0:Date.now(),last:null,src};
+  if(keep){try{L.mr=recorderFor(s.out,null);L.mr.start(1000)}catch(e){L.mr=null}}
+  s.lead&&s.lead.addEventListener('ended',stopLive);
+  w.pc.addEventListener('connectionstatechange',()=>{const st=w.pc.connectionState;if(!L)return;
+    if(st==='connected'){$('dl2').textContent='LIVE';$('dl2').classList.remove('wait')}
+    else if(st==='failed'){toast('The live connection failed');stopLive()}
+    else if(st==='disconnected'){$('dl2').textContent='RECONNECTING';$('dl2').classList.add('wait')}});
+  $('dv').srcObject=s.out;$('dock').hidden=false;$('dl2').textContent='CONNECTING';$('dl2').classList.add('wait');
+  ['live','scr','rec','exp'].forEach(i=>$(i).disabled=true);
+  if(src==='timeline')play(S.t);
+  L.iv=setInterval(liveTick,1000);liveTick();
+}
+async function liveTick(){
+  if(!L)return;const s=Math.floor((Date.now()-L.t0)/1000),hh=Math.floor(s/3600);
+  $('dt').textContent=(hh?hh+':':'')+String(Math.floor(s/60)%60).padStart(2,'0')+':'+String(s%60).padStart(2,'0');
+  document.title='● LIVE '+$('dt').textContent+' — Tapecut';
+  try{const r=await L.pc.getStats();let b=0,ts=0,fps=0;r.forEach(x=>{if(x.type==='outbound-rtp'){b+=x.bytesSent;ts=x.timestamp;if(x.kind==='video')fps=x.framesPerSecond||fps}});
+    if(L.last&&ts>L.last.ts){const kbps=(b-L.last.b)*8/(ts-L.last.ts);$('ds').textContent=Math.round(kbps)+' kbps'+(fps?' · '+Math.round(fps)+' fps':'')}
+    L.last={b,ts}}catch(e){}
+}
+function stopLive(){
+  if(!L)return;const l=L;L=null;
+  clearInterval(l.iv);
+  if(l.session)fetch(l.session,{method:'DELETE',headers:l.headers}).catch(()=>{});
+  l.pc.close();
+  if(l.src==='timeline')stopPlay();
+  if(l.mr&&l.mr.state!=='inactive'){l.mr.onstop=(f=>async()=>{l.s.close();await f()})(l.mr.onstop);l.mr.stop()}else l.s.close();
+  $('dock').hidden=true;$('dv').srcObject=null;document.title=TITLE;
+  ['live','scr','rec','exp'].forEach(i=>$(i).disabled=false);
+  toast('Stream ended');
 }
 function compose(scr,cam){
   const mk=s=>{const v=document.createElement('video');v.srcObject=s;v.muted=true;v.playsInline=true;v.play().catch(()=>{});return v};
@@ -564,6 +696,8 @@ addEventListener('keydown',e=>{
 });
 {let lw=0;new ResizeObserver(()=>{const w=$('ts').clientWidth;if(w!==lw){lw=w;requestAnimationFrame(renderTL)}}).observe($('ts'))}
 $('scr').onclick=openRecord;$('scr2').onclick=openRecord;
+$('live').onclick=openLive;$('dstop').onclick=stopLive;
+addEventListener('beforeunload',e=>{if(L||recS){e.preventDefault();e.returnValue=''}});
 renderAll();paint(0);
 }
 </script>
