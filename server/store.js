@@ -19,6 +19,23 @@ const SCHEMA = [
      ip_hash CHAR(64) NOT NULL,
      day DATE NOT NULL,
      PRIMARY KEY (ip_hash, day))`,
+  `CREATE TABLE IF NOT EXISTS tc_accounts (
+     email VARCHAR(255) PRIMARY KEY,
+     key_hash CHAR(64) NOT NULL UNIQUE,
+     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`,
+  `CREATE TABLE IF NOT EXISTS tc_tokens (
+     token_hash CHAR(64) PRIMARY KEY,
+     key_hash CHAR(64) NOT NULL,
+     email VARCHAR(255) NOT NULL,
+     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`,
+  `CREATE TABLE IF NOT EXISTS tc_codes (
+     email VARCHAR(255) PRIMARY KEY,
+     code_hash CHAR(64) NOT NULL,
+     expires_at BIGINT NOT NULL,
+     attempts INT NOT NULL DEFAULT 0,
+     last_sent BIGINT NOT NULL,
+     window_start BIGINT NOT NULL,
+     sent_in_window INT NOT NULL DEFAULT 1)`,
   `CREATE TABLE IF NOT EXISTS tc_usage (
      id BIGINT AUTO_INCREMENT PRIMARY KEY,
      key_hash CHAR(64) NOT NULL,
@@ -71,11 +88,67 @@ export async function openStore() {
       return r.affectedRows === 1;
     },
     async logUsage(h, kind, cost) { await one('INSERT INTO tc_usage (key_hash, kind, cost_usd) VALUES (?, ?, ?)', [h, kind, cost.toFixed(5)]); },
+    // a bearer value is either a guest key (its hash is the ledger) or a login token mapped to a ledger
+    async resolve(th) {
+      const k = await one('SELECT hash FROM tc_keys WHERE hash = ?', [th]); if (k.length) return { ledger: th, email: (await this.emailOf(th)) };
+      const t = await one('SELECT key_hash, email FROM tc_tokens WHERE token_hash = ?', [th]); return t.length ? { ledger: t[0].key_hash, email: t[0].email, token: true } : null;
+    },
+    async emailOf(ledger) { const r = await one('SELECT email FROM tc_accounts WHERE key_hash = ?', [ledger]); return r.length ? r[0].email : null; },
+    // one code per email; at most one send per 45 s and 6 per hour
+    async putCode(email, codeHash, now, ttl) {
+      const r = await one('SELECT last_sent, window_start, sent_in_window FROM tc_codes WHERE email = ?', [email]);
+      if (r.length) {
+        const c = r[0]; if (now - c.last_sent < 45000) return 'too_soon';
+        const fresh = now - c.window_start > 3600000;
+        if (!fresh && c.sent_in_window >= 6) return 'too_many';
+        await one('UPDATE tc_codes SET code_hash=?, expires_at=?, attempts=0, last_sent=?, window_start=?, sent_in_window=? WHERE email=?',
+          [codeHash, now + ttl, now, fresh ? now : c.window_start, fresh ? 1 : c.sent_in_window + 1, email]);
+      } else await one('INSERT INTO tc_codes (email, code_hash, expires_at, last_sent, window_start) VALUES (?, ?, ?, ?, ?)', [email, codeHash, now + ttl, now, now]);
+      return 'ok';
+    },
+    async checkCode(email, codeHash, now) {
+      const r = await one('SELECT code_hash, expires_at, attempts FROM tc_codes WHERE email = ?', [email]);
+      if (!r.length || r[0].expires_at < now) return 'expired';
+      if (r[0].attempts >= 5) return 'locked';
+      if (r[0].code_hash !== codeHash) { await one('UPDATE tc_codes SET attempts = attempts + 1 WHERE email = ?', [email]); return 'wrong'; }
+      await one('UPDATE tc_codes SET expires_at = 0 WHERE email = ?', [email]); return 'ok';
+    },
+    // attach or merge the browser's guest ledger into the account, then issue a login token
+    async login(email, guestLedger, tokenHash, newLedger) {
+      const c = await pool.getConnection();
+      try {
+        await c.beginTransaction();
+        const [acc] = await c.query('SELECT key_hash FROM tc_accounts WHERE email = ? FOR UPDATE', [email]);
+        let ledger, moved = 0;
+        const guestFree = async g => g && !(await c.query('SELECT 1 FROM tc_accounts WHERE key_hash = ?', [g]))[0].length
+          && (await c.query('SELECT 1 FROM tc_keys WHERE hash = ?', [g]))[0].length;
+        if (acc.length) {
+          ledger = acc[0].key_hash;
+          if (guestLedger && guestLedger !== ledger && await guestFree(guestLedger)) {
+            const [[g]] = await c.query('SELECT credits FROM tc_keys WHERE hash = ? FOR UPDATE', [guestLedger]);
+            moved = g.credits;
+            if (moved > 0) {
+              await c.query('UPDATE tc_keys SET credits = 0 WHERE hash = ?', [guestLedger]);
+              await c.query('UPDATE tc_keys SET credits = credits + ? WHERE hash = ?', [moved, ledger]);
+            }
+          }
+        } else {
+          if (await guestFree(guestLedger)) ledger = guestLedger;
+          else { ledger = newLedger; await c.query('INSERT INTO tc_keys (hash, credits) VALUES (?, 0)', [ledger]); }
+          await c.query('INSERT INTO tc_accounts (email, key_hash) VALUES (?, ?)', [email, ledger]);
+          await c.query('UPDATE tc_keys SET email = ? WHERE hash = ?', [email, ledger]);
+        }
+        await c.query('INSERT INTO tc_tokens (token_hash, key_hash, email) VALUES (?, ?, ?)', [tokenHash, ledger, email]);
+        await c.commit();
+        return { ledger, moved };
+      } catch (e) { await c.rollback(); throw e; } finally { c.release(); }
+    },
+    async logout(th) { await one('DELETE FROM tc_tokens WHERE token_hash = ?', [th]); },
   };
 }
 
 function memoryStore() {
-  const keys = new Map(), grants = new Map(), trials = new Set(), usage = [];
+  const keys = new Map(), grants = new Map(), trials = new Set(), usage = [], accounts = new Map(), tokens = new Map(), codes = new Map();
   const day = () => new Date().toISOString().slice(0, 10);
   return {
     kind: 'memory', usage,
@@ -87,5 +160,33 @@ function memoryStore() {
     async revoke(id, h) { const g = grants.get(id); if (g && !g.r) { g.r = 1; keys.set(h, Math.max(0, (keys.get(h) || 0) - g.n)); } },
     async takeTrial(ip, cap) { const d = day(), k = d + ip; if ([...trials].filter(x => x.startsWith(d)).length >= cap || trials.has(k)) return false; trials.add(k); return true; },
     async logUsage(h, kind, cost) { usage.push({ h, kind, cost }); },
+    async resolve(th) {
+      if (keys.has(th)) return { ledger: th, email: this.emailOfSync(th) };
+      const t = tokens.get(th); return t ? { ledger: t.ledger, email: t.email, token: true } : null;
+    },
+    emailOfSync(l) { for (const [e, v] of accounts) if (v === l) return e; return null; },
+    async emailOf(l) { return this.emailOfSync(l); },
+    async putCode(email, codeHash, now, ttl) {
+      const c = codes.get(email);
+      if (c) {
+        if (now - c.last < 45000) return 'too_soon';
+        const fresh = now - c.win > 3600000; if (!fresh && c.n >= 6) return 'too_many';
+        Object.assign(c, { hash: codeHash, exp: now + ttl, tries: 0, last: now, win: fresh ? now : c.win, n: fresh ? 1 : c.n + 1 });
+      } else codes.set(email, { hash: codeHash, exp: now + ttl, tries: 0, last: now, win: now, n: 1 });
+      return 'ok';
+    },
+    async checkCode(email, codeHash, now) {
+      const c = codes.get(email); if (!c || c.exp < now) return 'expired'; if (c.tries >= 5) return 'locked';
+      if (c.hash !== codeHash) { c.tries++; return 'wrong'; } c.exp = 0; return 'ok';
+    },
+    async login(email, guest, tokenHash, newLedger) {
+      const owned = l => [...accounts.values()].includes(l), free = g => g && keys.has(g) && !owned(g);
+      let ledger = accounts.get(email), moved = 0;
+      if (ledger) { if (guest !== ledger && free(guest)) { moved = keys.get(guest); keys.set(guest, 0); keys.set(ledger, keys.get(ledger) + moved); } }
+      else { ledger = free(guest) ? guest : newLedger; if (!keys.has(ledger)) keys.set(ledger, 0); accounts.set(email, ledger); }
+      tokens.set(tokenHash, { ledger, email });
+      return { ledger, moved };
+    },
+    async logout(th) { tokens.delete(th); },
   };
 }

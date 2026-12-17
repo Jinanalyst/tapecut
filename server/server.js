@@ -4,6 +4,7 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
+import nodemailer from 'nodemailer';
 import { openStore } from './store.js';
 
 const env = (k, d = '') => process.env[k] ?? d;
@@ -30,6 +31,12 @@ const CFG = {
   trialCredits: +env('TRIAL_CREDITS', 3),
   trialDailyCap: +env('TRIAL_DAILY_CAP', 300),      // bounds the cost of free credits per day
   ipSalt: env('IP_SALT', 'tapecut'),
+  // login codes by email (Hostinger mailbox)
+  smtpHost: env('SMTP_HOST', 'smtp.hostinger.com'),
+  smtpPort: +env('SMTP_PORT', 465),
+  smtpUser: env('SMTP_USER'),
+  smtpPass: env('SMTP_PASS'),
+  mailFrom: env('MAIL_FROM', ''),
 };
 // Opus 5.5 list prices, USD per token (for the usage log)
 const PRICE = { in: 4 / 1e6, out: 20 / 1e6, cacheRead: 0.2 / 1e6, cacheWrite: 5 / 1e6 };
@@ -64,10 +71,16 @@ app.use(async (req, res, next) => {
 /* ---------- helpers ---------- */
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 const newKey = () => 'tc_' + crypto.randomBytes(18).toString('base64url');
-const keyHashOf = req => {
+const bearer = req => {
   const m = /^Bearer\s+(tc_[A-Za-z0-9_-]{16,64})$/.exec(req.headers.authorization || '');
   return m ? sha(m[1]) : null;
 };
+// who is calling: a guest key or a login token, resolved to the credit ledger (and email when logged in)
+async function who(req) {
+  const th = bearer(req); if (!th) return null;
+  const r = await store.resolve(th);
+  return r ? { ...r, th } : { unknown: true, th };
+}
 const fail = (res, code, error, extra = {}) => res.status(code).json({ error, ...extra });
 const ipHash = req => sha(CFG.ipSalt + '|' + (req.ip || ''));
 // tiny per-key rate limit: 12 searches a minute
@@ -80,7 +93,7 @@ function limited(id, max = 12) {
 
 app.get('/api/health', (req, res) => res.json({
   ok: true, store: store.kind,
-  ready: { polar: !!(CFG.polarToken && CFG.polarProduct), webhook: !!CFG.polarWebhookSecret, claude: !!CFG.anthropicKey, footage: !!provider() },
+  ready: { polar: !!(CFG.polarToken && CFG.polarProduct), webhook: !!CFG.polarWebhookSecret, claude: !!CFG.anthropicKey, footage: !!provider(), email: !!(CFG.smtpUser && CFG.smtpPass) },
   footage: provider() ? { name: provider().name, site: provider().site } : null,
   pack: { credits: CFG.packCredits, price: CFG.packPrice },
 }));
@@ -163,17 +176,64 @@ app.post('/api/key/new', async (req, res) => {
   await store.createKey(kh, credits);
   res.json({ key, credits, trial: credits > 0 });
 });
-app.get('/api/credits', async (req, res) => {
-  const kh = keyHashOf(req); if (!kh) return fail(res, 401, 'missing_key');
-  const credits = await store.balance(kh);
-  if (credits === null) return fail(res, 404, 'unknown_key');
-  res.json({ credits });
+const me = async (req, res) => {
+  const w = await who(req); if (!w) return fail(res, 401, 'missing_key');
+  if (w.unknown) return fail(res, 404, 'unknown_key');
+  res.json({ credits: await store.balance(w.ledger), email: w.email || null });
+};
+app.get('/api/credits', me);
+app.get('/api/me', me);
+
+/* ---------- login with an emailed 6-digit code (no passwords, no Google) ---------- */
+const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/;
+const normEmail = e => String(e || '').trim().toLowerCase().slice(0, 254);
+const codeHash = (email, code) => sha(CFG.ipSalt + '|code|' + email + '|' + code);
+let mailer = null;
+const getMailer = () => mailer || (mailer = nodemailer.createTransport({
+  host: CFG.smtpHost, port: CFG.smtpPort, secure: CFG.smtpPort === 465, auth: { user: CFG.smtpUser, pass: CFG.smtpPass },
+}));
+app.post('/api/auth/start', async (req, res) => {
+  const email = normEmail(req.body && req.body.email);
+  if (!EMAIL_RE.test(email)) return fail(res, 400, 'bad_email');
+  if (limited('ip:' + ipHash(req), 10)) return fail(res, 429, 'slow_down');
+  const smtp = !!(CFG.smtpUser && CFG.smtpPass), dev = !smtp && process.env.NODE_ENV !== 'production';
+  if (!smtp && !dev) return fail(res, 503, 'email_not_configured');
+  const code = String(crypto.randomInt(0, 1e6)).padStart(6, '0');
+  const r = await store.putCode(email, codeHash(email, code), Date.now(), 10 * 60000);
+  if (r !== 'ok') return fail(res, 429, r);
+  if (dev) { console.log('DEV login code', email, code); return res.json({ ok: true, ...(env('DEV_EXPOSE_CODES') === '1' ? { dev_code: code } : {}) }); }
+  try {
+    await getMailer().sendMail({
+      from: CFG.mailFrom || `Tapecut <${CFG.smtpUser}>`, to: email,
+      subject: `${code} is your Tapecut login code`,
+      text: `Your Tapecut login code is ${code}\n\nIt expires in 10 minutes. If you didn't ask for it, you can ignore this email.\n\nTapecut, a free video editor in your browser: ${CFG.site}`,
+      html: `<div style="font-family:system-ui,sans-serif;max-width:420px;margin:auto;padding:24px;color:#111"><p style="font-size:15px">Your Tapecut login code</p><p style="font-size:36px;font-weight:800;letter-spacing:6px;margin:8px 0 16px">${code}</p><p style="font-size:14px;color:#555">It expires in 10 minutes. If you didn't ask for it, you can ignore this email.</p><p style="font-size:13px;color:#888;margin-top:24px">Tapecut · <a href="${CFG.site}" style="color:#888">${CFG.site.replace(/^https?:\/\//, '')}</a></p></div>`,
+    });
+    res.json({ ok: true });
+  } catch (e) { console.error('mail', e.message); fail(res, 502, 'email_failed'); }
+});
+app.post('/api/auth/verify', async (req, res) => {
+  const email = normEmail(req.body && req.body.email), code = String((req.body && req.body.code) || '').replace(/\D/g, '');
+  if (!EMAIL_RE.test(email) || code.length !== 6) return fail(res, 400, 'bad_code');
+  if (limited('ipv:' + ipHash(req), 20)) return fail(res, 429, 'slow_down');
+  const st = await store.checkCode(email, codeHash(email, code), Date.now());
+  if (st !== 'ok') return fail(res, st === 'wrong' ? 401 : 410, 'code_' + st);
+  const w = await who(req);
+  const guest = w && !w.unknown && !w.email ? w.ledger : null;   // only an unowned guest key is merged
+  const token = newKey();
+  const r = await store.login(email, guest, sha(token), sha('ledger|' + crypto.randomBytes(16).toString('hex')));
+  res.json({ token, email, credits: await store.balance(r.ledger), moved: r.moved });
+});
+app.post('/api/auth/logout', async (req, res) => {
+  const th = bearer(req); if (th) await store.logout(th);
+  res.json({ ok: true });
 });
 
 /* ---------- checkout ---------- */
 app.post('/api/checkout', async (req, res) => {
-  const kh = keyHashOf(req); if (!kh) return fail(res, 401, 'missing_key');
-  if (await store.balance(kh) === null) return fail(res, 404, 'unknown_key');
+  const w = await who(req); if (!w) return fail(res, 401, 'missing_key');
+  if (w.unknown) return fail(res, 404, 'unknown_key');
+  const kh = w.ledger;
   if (!CFG.polarToken || !CFG.polarProduct) return fail(res, 503, 'payments_not_configured');
   try {
     const c = await polar('/v1/checkouts/', {
@@ -182,7 +242,8 @@ app.post('/api/checkout', async (req, res) => {
         products: [CFG.polarProduct],
         success_url: CFG.site + '/?checkout_id={CHECKOUT_ID}',
         return_url: CFG.site + '/',
-        metadata: { tc_key: kh },   // the key's hash, never the key itself
+        metadata: { tc_key: kh },   // the ledger's hash, never the key itself
+        ...(w.email ? { customer_email: w.email } : {}),
       }),
     });
     res.json({ url: c.url });
@@ -199,8 +260,8 @@ app.get('/api/checkout/confirm', async (req, res) => {
   try {
     const c = await polar('/v1/checkouts/' + encodeURIComponent(id));
     const r = await grantForCheckout(c, 'return');
-    const kh = keyHashOf(req);
-    const credits = kh && r.keyHash === kh ? await store.balance(kh) : null;
+    const w = await who(req);
+    const credits = w && !w.unknown && r.keyHash === w.ledger ? await store.balance(w.ledger) : null;
     res.json({ status: c.status, credited: r.granted || r.reason === undefined, credits });
   } catch (e) {
     fail(res, e.status === 404 ? 404 : 502, 'confirm_failed');
@@ -295,7 +356,9 @@ const PROVIDERS = {
 const provider = () => PROVIDERS.pixabay.on() ? PROVIDERS.pixabay : PROVIDERS.pexels.on() ? PROVIDERS.pexels : null;
 
 app.post('/api/stock/search', async (req, res) => {
-  const kh = keyHashOf(req); if (!kh) return fail(res, 401, 'missing_key');
+  const w = await who(req); if (!w) return fail(res, 401, 'missing_key');
+  if (w.unknown) return fail(res, 404, 'unknown_key');
+  const kh = w.ledger;
   const prompt = String((req.body && req.body.prompt) || '').trim().slice(0, 400);
   const orient = String((req.body && req.body.orientation) || 'any');
   if (prompt.length < 2) return fail(res, 400, 'empty_prompt');

@@ -10,7 +10,7 @@ Record your screen with narration, trim it, add titles and export an MP4. There 
 - **Cut silences** in one click: finds the pauses in your narration and removes them, with an automatic threshold, adjustable minimum pause and breathing room, and full undo
 - **Autosave**: your project and media are kept in the browser (IndexedDB) and restored when you come back
 - **Microphone that sounds good on any setup**: plug in a mic (or phone earphones) and Tapecut switches to it automatically. **Maximum (AI)** noise removal uses RNNoise plus the browser's own suppressor and cuts steady background noise by about 44 dB in our test; **Enhance voice** adds rumble cut, a soft noise gate, clarity EQ, compression and a limiter. Live level meter and a 5-second test recording
-- **AI stock footage** (optional, paid): describe a shot and Claude Opus finds and picks free Pixabay clips, added to your timeline in one click. 3 free searches, then one-time credit packs (400 credits for $29) through Polar. Runs on the small server in [`server/`](server/README.md)
+- **AI stock footage** (optional, paid): describe a shot and Claude Opus finds and picks free Pixabay clips, added to your timeline in one click. 3 free searches, then one-time credit packs (400 credits for $29) through Polar. Log in with an emailed code (no password) to keep credits on every device. Runs on the small server in [`server/`](server/README.md)
 - **Share**: one tap opens the system share sheet with the video and a caption, or posts to X, LinkedIn or Reddit. An optional small "Made with Tapecut" badge can be added on export
 - **Voiceover**: narrate over the timeline while it plays
 - **Import** video, photos and audio (drag and drop works)

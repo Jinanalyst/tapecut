@@ -49,6 +49,7 @@ select{background:var(--pan2);border:1px solid var(--line);border-radius:8px;pad
   <button id="undo" title="Undo (Ctrl+Z)">Undo</button>
   <button id="stockb" class="stockb" title="Describe a shot and AI finds free stock footage"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.6"/></svg>Stock footage<small>AI</small><b id="credb"></b></button>
   <button id="live" title="Stream live to Twitch, Restream and more"><span class="dot"></span>Go live</button>
+  <button id="loginb" title="Log in to keep your credits on every device">Log in</button>
   <button id="exp" class="pri">Export MP4</button>
 </header>
 
@@ -218,6 +219,11 @@ select{background:var(--pan2);border:1px solid var(--line);border-radius:8px;pad
 @keyframes sk{to{background-position:-200% 0}}
 .pay{text-align:center}.pay .big{font-size:40px;font-weight:800;margin:6px 0}.pay ul{text-align:left;margin:14px auto;max-width:380px;padding-left:20px;color:var(--ink)}.pay li{margin:6px 0}
 .pexels{font-size:12px;color:var(--mute);margin-top:12px}.pexels a{color:var(--mute)}
+.av{width:22px;height:22px;border-radius:50%;background:var(--acc);color:#fff;display:inline-grid;place-items:center;font-size:12px;font-weight:800;flex:none}
+#loginb .em{max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card input[type=email]{width:100%;background:var(--pan2);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:16px}
+input.code{width:100%;background:var(--pan2);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:28px;font-weight:800;letter-spacing:.5em;text-align:center;font-variant-numeric:tabular-nums}
+.card .hint a{color:var(--mute)}
 .kbox{display:flex;gap:8px;flex-wrap:wrap}.kbox code{flex:1;background:var(--pan2);border:1px solid var(--line);border-radius:8px;padding:9px;font-size:13px;overflow-wrap:anywhere}
 a.btn{display:inline-flex;align-items:center;min-height:38px;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--pan2);color:var(--ink);text-decoration:none;font-weight:600}
 a.btn:hover{border-color:#3b4250}a.btn:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
@@ -1030,7 +1036,8 @@ function openStock(){
   <button class="pri" id="sgo2">Search · 1 credit</button></form>
   <div id="sout"></div>
   <p class="pexels" id="sattr">${stockAttr()}</p>
-  <details style="margin-top:8px"><summary>Your credit key</summary><p class="hint">Credits belong to this key. Save it to use your credits in another browser.</p>
+  ${STOCK.email?`<p class="hint">Signed in as <b>${esc(STOCK.email)}</b> · your credits are saved to your account.</p>`:`<p class="hint"><button id="slog" style="min-height:32px;padding:4px 10px">Log in</button> to keep your credits on every device.</p>`}
+  <details style="margin-top:8px"${STOCK.email?' hidden':''}><summary>Your credit key</summary><p class="hint">Credits belong to this key. Save it to use your credits in another browser.</p>
   <div class="kbox"><code id="skey">${esc(STOCK.key||'—')}</code><button id="scopy">Copy</button></div>
   <form class="sbar" id="srest" style="margin-top:8px"><input id="sknew" placeholder="Paste a credit key (tc_…)" autocomplete="off" spellcheck="false"><button>Use key</button></form></details>
   <div class="row"><button id="sclose">Close</button></div>`;
@@ -1038,6 +1045,7 @@ function openStock(){
   if(STOCK.last)renderStock(STOCK.last);
   $('sclose').onclick=closeCard;
   $('sbuy').onclick=()=>openPaywall();
+  if($('slog'))$('slog').onclick=()=>openLogin(()=>openStock());
   $('scopy').onclick=async()=>{try{await navigator.clipboard.writeText(STOCK.key);toast('Credit key copied')}catch(e){toast('Select the key and copy it')}};
   $('srest').onsubmit=async e=>{e.preventDefault();const k=$('sknew').value.trim();if(!/^tc_[A-Za-z0-9_-]{16,64}$/.test(k))return toast('That doesn’t look like a credit key');
     const old=STOCK.key;STOCK.key=k;try{setCredits((await api('/api/credits')).credits);store.set('key',k);$('skey').textContent=k;toast('Credit key restored')}catch(err){STOCK.key=old;toast(err.code==='unknown_key'?'Key not found':stockErr(err))}};
@@ -1080,21 +1088,86 @@ async function addStock(v,b){
     b.textContent='Added';toast('Clip added to the end of your timeline');
   }catch(e){b.disabled=false;b.textContent=t;toast('Couldn’t download that clip — try another')}
 }
-function openPaywall(){
+function openPaywall(autoBuy){
   card.classList.remove('wide');
   card.innerHTML=`<div class="pay"><h3>Get more AI stock searches</h3>
   <p>${STOCK.credits?`You have ${STOCK.credits} credits left.`:'You’re out of credits.'}</p>
   <div class="big">${STOCK.pack.credits} credits · ${STOCK.pack.price}</div><p>One-time payment. No subscription.</p>
   <ul><li>${STOCK.pack.credits} searches: describe a shot, get the best matching clips</li><li>Claude Opus writes the searches and picks the footage</li><li>Free-to-use stock video (Pixabay), ready for YouTube</li><li>Credits are kept on your credit key</li></ul>
   <p class="err" id="perr" hidden></p>
-  <div class="row" style="justify-content:center"><button id="pc">Not now</button><button id="pbuy" class="pri">Buy ${STOCK.pack.credits} credits · ${STOCK.pack.price}</button></div>
+  ${STOCK.email?'':'<p class="hint" style="color:var(--ink)">Log in first so your credits are saved to your email and work on every device.</p>'}
+  <div class="row" style="justify-content:center"><button id="pc">Not now</button>${STOCK.email?'':'<button id="pguest">Buy as guest</button>'}<button id="pbuy" class="pri">${STOCK.email?`Buy ${STOCK.pack.credits} credits · ${STOCK.pack.price}`:'Log in &amp; buy'}</button></div>
   <p class="hint">Secure checkout by Polar. Taxes may apply.</p></div>`;
   $('ov').hidden=false;
   $('pc').onclick=closeCard;
-  $('pbuy').onclick=async()=>{const b=$('pbuy');b.disabled=true;b.textContent='Opening checkout…';
+  if(!STOCK.email){$('pbuy').onclick=()=>openLogin(()=>openPaywall(true));$('pguest').onclick=()=>buyNow($('pguest'))}
+  else $('pbuy').onclick=()=>buyNow($('pbuy'));
+  if(autoBuy&&STOCK.email)buyNow($('pbuy'));
+}
+async function buyNow(b){
+  {b.disabled=true;b.textContent='Opening checkout…';
     try{if(!STOCK.key)await ensureKey();const j=await api('/api/checkout',{method:'POST'});store.set('pending','1');location.href=j.url}
     catch(e){b.disabled=false;b.textContent=`Buy ${STOCK.pack.credits} credits · ${STOCK.pack.price}`;$('perr').textContent=stockErr(e).replace('Search failed — your credit was not used. Try again.','Checkout couldn’t open. Try again in a moment.');$('perr').hidden=false}};
 }
+/* login: emailed 6-digit code, no password */
+const AUTH_ERR={bad_email:'Enter a valid email address.',too_soon:'Wait a moment before asking for another code.',too_many:'Too many codes requested. Try again in an hour.',
+  email_not_configured:'Login is being set up. Try again soon.',email_failed:'We couldn’t send the email. Check the address and try again.',slow_down:'Too many tries. Wait a minute.',
+  code_wrong:'That code isn’t right.',code_expired:'That code has expired. Ask for a new one.',code_locked:'Too many wrong tries. Ask for a new code.',bad_code:'Enter the 6-digit code.',
+  offline:'Can’t reach the Tapecut server. Check your connection.'};
+const authErr=e=>AUTH_ERR[e.code]||'Something went wrong. Try again.';
+function updateLoginBtn(){const b=$('loginb');if(!b)return;
+  if(STOCK.email){b.innerHTML=`<span class="av">${esc(STOCK.email[0].toUpperCase())}</span><span class="em">${esc(STOCK.email)}</span>`;b.title='Your account'}
+  else{b.textContent='Log in';b.title='Log in to keep your credits on every device'}}
+function openLogin(then){
+  card.classList.remove('wide');
+  let email='',timer=0;
+  const step1=()=>{clearInterval(timer);
+    card.innerHTML=`<h3>Log in to Tapecut</h3><p>Keep your credits on every device. We’ll email you a 6-digit code. No password needed.</p>
+    <form id="lf1"><label class="fl" for="lem">Email</label><input type="email" id="lem" autocomplete="email" inputmode="email" required value="${esc(email)}">
+    <p class="err" id="lerr2" hidden></p>
+    <div class="row"><button type="button" id="lx">Cancel</button><button id="lsend" class="pri">Email me a code</button></div></form>
+    <p class="hint">By continuing you agree to the <a href="https://reframepost.net/terms" target="_blank" rel="noopener">Terms</a> and <a href="https://reframepost.net/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</p>`;
+    $('lx').onclick=closeCard;$('lem').focus();
+    $('lf1').onsubmit=async e=>{e.preventDefault();const b=$('lsend');email=$('lem').value.trim();b.disabled=true;b.textContent='Sending…';
+      try{const j=await api('/api/auth/start',{method:'POST',body:{email}});STOCK.devCode=j.dev_code;step2()}
+      catch(err){b.disabled=false;b.textContent='Email me a code';$('lerr2').textContent=authErr(err);$('lerr2').hidden=false}};
+  };
+  const step2=()=>{
+    card.innerHTML=`<h3>Check your email</h3><p>We sent a 6-digit code to <b>${esc(email)}</b>. It expires in 10 minutes.</p>
+    <form id="lf2"><input id="lcode" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="6-digit code" placeholder="••••••">
+    <p class="err" id="lerr3" hidden></p>
+    <div class="row"><button type="button" id="lback">Use another email</button><button type="button" id="lres" disabled>Resend</button><button id="lgo3" class="pri">Log in</button></div></form>
+    <p class="hint">Can’t find it? Check your spam folder. It comes from support@reframepost.net.</p>`;
+    const c=$('lcode');c.focus();
+    let left=45;const tick=()=>{const r=$('lres');if(!r)return clearInterval(timer);if(--left<=0){r.disabled=false;r.textContent='Resend';clearInterval(timer)}else r.textContent=`Resend (${left})`};
+    clearInterval(timer);timer=setInterval(tick,1000);tick();
+    $('lback').onclick=step1;
+    $('lres').onclick=async()=>{const r=$('lres');r.disabled=true;try{await api('/api/auth/start',{method:'POST',body:{email}});toast('New code sent');left=46;timer=setInterval(tick,1000)}catch(err){$('lerr3').textContent=authErr(err);$('lerr3').hidden=false;r.disabled=false}};
+    c.oninput=()=>{c.value=c.value.replace(/\D/g,'').slice(0,6);if(c.value.length===6)$('lf2').requestSubmit()};
+    $('lf2').onsubmit=async e=>{e.preventDefault();const b=$('lgo3');if(b.disabled)return;b.disabled=true;b.textContent='Logging in…';
+      try{const j=await api('/api/auth/verify',{method:'POST',body:{email,code:c.value}});
+        clearInterval(timer);STOCK.key=j.token;store.set('key',j.token);STOCK.email=j.email;setCredits(j.credits);updateLoginBtn();
+        toast(j.moved?`Logged in. ${j.moved} credits moved to your account`:`Logged in as ${j.email}`);
+        if(then)then();else closeCard();}
+      catch(err){b.disabled=false;b.textContent='Log in';$('lerr3').textContent=authErr(err);$('lerr3').hidden=false;c.select()}};
+  };
+  $('ov').hidden=false;step1();
+}
+function openAccount(){
+  card.classList.remove('wide');
+  card.innerHTML=`<div class="pay"><span class="av" style="width:44px;height:44px;font-size:20px">${esc(STOCK.email[0].toUpperCase())}</span>
+  <p style="margin-top:10px;color:var(--ink)">${esc(STOCK.email)}</p><div class="big">${STOCK.credits==null?'…':STOCK.credits} credits</div>
+  <p>Your credits are saved to this email and work on any device where you log in.</p>
+  <div class="row" style="justify-content:center"><button id="aout">Log out</button><button id="aclose">Close</button><button id="abuy" class="pri">Get credits</button></div></div>`;
+  $('ov').hidden=false;
+  $('aclose').onclick=closeCard;$('abuy').onclick=()=>openPaywall();
+  $('aout').onclick=async()=>{try{await api('/api/auth/logout',{method:'POST'})}catch(e){}
+    STOCK.key='';store.set('key','');STOCK.email=null;setCredits(null);updateLoginBtn();closeCard();toast('Logged out');
+    ensureKey().catch(()=>{})};
+}
+$('loginb').onclick=()=>{if(recS||L||(P&&P.exp))return;STOCK.email?openAccount():openLogin()};
+if(STOCK.key)api('/api/me').then(j=>{STOCK.email=j.email||null;setCredits(j.credits);updateLoginBtn()}).catch(()=>{});
+
 /* back from Polar checkout: ?checkout_id=… */
 async function checkoutReturn(){
   const id=new URLSearchParams(location.search).get('checkout_id');if(!id)return;
@@ -1110,7 +1183,7 @@ async function checkoutReturn(){
   toast('Payment is still processing — your credits will appear shortly');
 }
 api('/api/health').then(h=>{if(h.pack)STOCK.pack=h.pack;if(h.footage)STOCK.src=h.footage;const a=$('sattr');if(a)a.innerHTML=stockAttr()}).catch(()=>{});
-if(STOCK.key)api('/api/credits').then(j=>setCredits(j.credits)).catch(()=>{});
+
 
 /* ads: paste your AdSense IDs to turn them on (nothing loads while these are empty) */
 const ADS={client:'',slots:{export:'',bin:''}}; /* e.g. client:'ca-pub-1234567890123456', slots:{export:'1234567890',bin:'0987654321'} */
