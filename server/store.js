@@ -35,9 +35,12 @@ export async function openStore() {
     console.warn('No database configured: using an in-memory store (data is lost on restart)');
     return memoryStore();
   }
-  const pool = url ? mysql.createPool({ uri: url, connectionLimit: 5 })
-    : mysql.createPool({ host: process.env.DB_HOST === 'localhost' ? '127.0.0.1' : process.env.DB_HOST, port: +(process.env.DB_PORT || 3306),
-        user: process.env.DB_USER, password: process.env.DB_PASSWORD, database: process.env.DB_NAME, connectionLimit: 5 });
+  // Hostinger: connect over 127.0.0.1 — "localhost" can resolve to IPv6 (::1), which the DB user may not be granted.
+  const v4 = h => (!h || h === 'localhost' ? '127.0.0.1' : h);
+  let conf;
+  if (process.env.DB_HOST) conf = { host: v4(process.env.DB_HOST), port: +(process.env.DB_PORT || 3306), user: process.env.DB_USER, password: process.env.DB_PASSWORD, database: process.env.DB_NAME };
+  else { const u = new URL(url); conf = { host: v4(u.hostname), port: +(u.port || 3306), user: decodeURIComponent(u.username), password: decodeURIComponent(u.password), database: u.pathname.slice(1) }; }
+  const pool = mysql.createPool({ ...conf, connectionLimit: 5 });
   for (const q of SCHEMA) await pool.query(q);
   const one = async (sql, args) => (await pool.query(sql, args))[0];
   return {
