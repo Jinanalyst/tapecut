@@ -11,7 +11,7 @@ AddType "text/markdown; charset=utf-8" .md
 # Advertise llms.txt and the Markdown alternate on the homepage
 <IfModule mod_headers.c>
   <FilesMatch "^index\.(html|md)$">
-    Header set Link "<https://tapecut.reframepost.net/index.md>; rel=\"alternate\"; type=\"text/markdown\", <https://tapecut.reframepost.net/llms.txt>; rel=\"describedby\"; type=\"text/plain\""
+    Header set Link '<https://tapecut.reframepost.net/index.md>; rel="alternate"; type="text/markdown", <https://tapecut.reframepost.net/llms.txt>; rel="describedby"; type="text/plain"'
     Header merge Vary Accept
   </FilesMatch>
 </IfModule>
