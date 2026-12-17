@@ -32,7 +32,10 @@ const CFG = {
 // Opus 5.5 list prices, USD per token (for the usage log)
 const PRICE = { in: 4 / 1e6, out: 20 / 1e6, cacheRead: 0.2 / 1e6, cacheWrite: 5 / 1e6 };
 
-const store = await openStore();
+// No top-level await: Hostinger's LiteSpeed runner loads the app with require().
+let store = null;
+const storeReady = openStore().then(s => { store = s; console.log('store ready:', s.kind); })
+  .catch(e => console.error('store failed:', e.message));
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', true);
@@ -48,6 +51,11 @@ app.use((req, res, next) => {
     res.setHeader('Access-Control-Max-Age', '600');
   }
   if (req.method === 'OPTIONS') return res.sendStatus(204);
+  next();
+});
+app.use(async (req, res, next) => {
+  if (!store) await storeReady;
+  if (!store) return res.status(503).json({ error: 'db_unavailable' });
   next();
 });
 
@@ -313,4 +321,4 @@ app.get('/api/stock/file', async (req, res) => {
 });
 
 app.use((req, res) => fail(res, 404, 'not_found'));
-app.listen(CFG.port, () => console.log(`tapecut-api on :${CFG.port} (store: ${store.kind})`));
+app.listen(CFG.port, () => console.log(`tapecut-api on :${CFG.port}`));
