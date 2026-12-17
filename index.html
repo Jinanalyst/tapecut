@@ -1007,6 +1007,7 @@ async function api(path,o={}){
   if(!r.ok)throw Object.assign(new Error(j.error||('HTTP '+r.status)),{code:j.error||'http',status:r.status,data:j});
   return j;
 }
+function stockAttr(){const f=STOCK.src||{name:'Pixabay',site:'https://pixabay.com'};return `Videos from <a href="${esc(f.site)}" target="_blank" rel="noopener">${esc(f.name)}</a>, free to use. Credit the creators when you can.`}
 function setCredits(n){STOCK.credits=n;const t=n==null?'':n+(n===1?' credit':' credits');$('credb').textContent=t;const c=$('scred');if(c)c.textContent=t}
 async function ensureKey(){
   if(STOCK.key){try{setCredits((await api('/api/credits')).credits);return}catch(e){if(e.code!=='unknown_key')throw e;STOCK.key=''}}
@@ -1027,7 +1028,7 @@ function openStock(){
   <select id="sor"><option value="any">Any shape</option><option value="landscape"${!vert&&!sq?' selected':''}>Landscape</option><option value="portrait"${vert?' selected':''}>Vertical</option><option value="square"${sq?' selected':''}>Square</option></select>
   <button class="pri" id="sgo2">Search · 1 credit</button></form>
   <div id="sout"></div>
-  <p class="pexels">Videos provided by <a href="https://www.pexels.com" target="_blank" rel="noopener">Pexels</a>. Free to use; credit the creators when you can.</p>
+  <p class="pexels" id="sattr">${stockAttr()}</p>
   <details style="margin-top:8px"><summary>Your credit key</summary><p class="hint">Credits belong to this key. Save it to use your credits in another browser.</p>
   <div class="kbox"><code id="skey">${esc(STOCK.key||'—')}</code><button id="scopy">Copy</button></div>
   <form class="sbar" id="srest" style="margin-top:8px"><input id="sknew" placeholder="Paste a credit key (tc_…)" autocomplete="off" spellcheck="false"><button>Use key</button></form></details>
@@ -1060,7 +1061,7 @@ function renderStock(r){
   if(!r.results.length){o.innerHTML=`<p class="hint">No clips matched${r.refunded?' — your credit was refunded':''}. Try describing it differently.</p>`;return}
   o.innerHTML=`<p class="hint">Searched: ${r.queries.map(esc).join(' · ')}</p><div class="sgrid">${r.results.map((v,i)=>`<div class="sres">
     <div class="pv" style="background-image:url('${esc(v.thumb)}')" data-i="${i}"><span class="dur">${Math.round(v.duration)}s</span></div>
-    <div class="meta"><b>${esc(v.title||'Stock clip')}</b>${v.why?`<i>${esc(v.why)}</i>`:''}<i>${v.width}×${v.height} · by <a href="${esc(v.authorUrl||v.pexelsUrl)}" target="_blank" rel="noopener">${esc(v.author||'Pexels')}</a> on <a href="${esc(v.pexelsUrl)}" target="_blank" rel="noopener">Pexels</a></i></div>
+    <div class="meta"><b>${esc(v.title||'Stock clip')}</b>${v.why?`<i>${esc(v.why)}</i>`:''}<i>${v.width}×${v.height} · by <a href="${esc(v.authorUrl||v.pageUrl)}" target="_blank" rel="noopener">${esc(v.author||r.source||'creator')}</a> on <a href="${esc(v.pageUrl)}" target="_blank" rel="noopener">${esc(r.source||'source')}</a></i></div>
     <button data-add="${i}" class="pri">Add to timeline</button></div>`).join('')}</div>`;
   o.querySelectorAll('.pv').forEach(pv=>{const v=r.results[+pv.dataset.i];
     pv.onmouseenter=pv.onfocus=()=>{if(pv.querySelector('video')||!v.preview)return;const el=document.createElement('video');el.src=v.preview;el.muted=true;el.loop=true;el.playsInline=true;el.autoplay=true;pv.prepend(el);el.play().catch(()=>{})};
@@ -1073,7 +1074,7 @@ async function addStock(v,b){
     const r=await fetch(API_BASE+'/api/stock/file?u='+encodeURIComponent(v.file));
     if(!r.ok)throw 0;
     const blob=await r.blob();
-    const name=(v.title||'stock clip').replace(/[^\w ]+/g,'').slice(0,40).trim()+' (Pexels '+v.id+').mp4';
+    const name=(v.title||'stock clip').replace(/[^\w ]+/g,'').slice(0,40).trim()+' ('+(STOCK.last&&STOCK.last.source||'stock')+' '+String(v.id).replace(/\D/g,'')+').mp4';
     await importFiles([new File([blob],name,{type:'video/mp4'})]);
     b.textContent='Added';toast('Clip added to the end of your timeline');
   }catch(e){b.disabled=false;b.textContent=t;toast('Couldn’t download that clip — try another')}
@@ -1083,7 +1084,7 @@ function openPaywall(){
   card.innerHTML=`<div class="pay"><h3>Get more AI stock searches</h3>
   <p>${STOCK.credits?`You have ${STOCK.credits} credits left.`:'You’re out of credits.'}</p>
   <div class="big">${STOCK.pack.credits} credits · ${STOCK.pack.price}</div><p>One-time payment. No subscription.</p>
-  <ul><li>${STOCK.pack.credits} searches: describe a shot, get the best matching clips</li><li>Claude Opus writes the searches and picks the footage</li><li>Free-to-use stock video, ready for YouTube</li><li>Credits are kept on your credit key</li></ul>
+  <ul><li>${STOCK.pack.credits} searches: describe a shot, get the best matching clips</li><li>Claude Opus writes the searches and picks the footage</li><li>Free-to-use stock video (Pixabay), ready for YouTube</li><li>Credits are kept on your credit key</li></ul>
   <p class="err" id="perr" hidden></p>
   <div class="row" style="justify-content:center"><button id="pc">Not now</button><button id="pbuy" class="pri">Buy ${STOCK.pack.credits} credits · ${STOCK.pack.price}</button></div>
   <p class="hint">Secure checkout by Polar. Taxes may apply.</p></div>`;
@@ -1107,7 +1108,7 @@ async function checkoutReturn(){
   }
   toast('Payment is still processing — your credits will appear shortly');
 }
-api('/api/health').then(h=>{if(h.pack)STOCK.pack=h.pack}).catch(()=>{});
+api('/api/health').then(h=>{if(h.pack)STOCK.pack=h.pack;if(h.footage)STOCK.src=h.footage;const a=$('sattr');if(a)a.innerHTML=stockAttr()}).catch(()=>{});
 if(STOCK.key)api('/api/credits').then(j=>setCredits(j.credits)).catch(()=>{});
 
 /* ads: paste your AdSense IDs to turn them on (nothing loads while these are empty) */

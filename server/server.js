@@ -22,6 +22,8 @@ const CFG = {
   anthropicKey: env('ANTHROPIC_API_KEY'),
   anthropicApi: env('ANTHROPIC_API', 'https://api.anthropic.com'),
   model: env('CLAUDE_MODEL', 'claude-opus-5-5'),
+  pixabayKey: env('PIXABAY_API_KEY'),
+  pixabayApi: env('PIXABAY_API', 'https://pixabay.com'),
   pexelsKey: env('PEXELS_API_KEY'),
   pexelsApi: env('PEXELS_API', 'https://api.pexels.com'),
   // free trial
@@ -78,7 +80,8 @@ function limited(id, max = 12) {
 
 app.get('/api/health', (req, res) => res.json({
   ok: true, store: store.kind,
-  ready: { polar: !!(CFG.polarToken && CFG.polarProduct), webhook: !!CFG.polarWebhookSecret, claude: !!CFG.anthropicKey, pexels: !!CFG.pexelsKey },
+  ready: { polar: !!(CFG.polarToken && CFG.polarProduct), webhook: !!CFG.polarWebhookSecret, claude: !!CFG.anthropicKey, footage: !!provider() },
+  footage: provider() ? { name: provider().name, site: provider().site } : null,
   pack: { credits: CFG.packCredits, price: CFG.packPrice },
 }));
 
@@ -228,28 +231,76 @@ function json(text) {
   if (s < 0 || e <= s) throw new Error('no json');
   return JSON.parse(text.slice(s, e + 1));
 }
-const SYS_QUERIES = `You turn a video creator's description of a shot into stock-footage searches for the Pexels video library.
+const SYS_QUERIES = `You turn a video creator's description of a shot into searches for a free stock video library.
 Return only JSON: {"queries":["...","...","..."],"orientation":"landscape|portrait|square|any"}.
-Rules: 3 queries, each 2 to 5 plain English words that a stock videographer would use as a title (concrete subjects, actions, places, light, camera move). Vary them: one literal, one broader, one alternative angle. Translate non-English input. No brand names, no real people's names. Use "any" unless the user asks for vertical or square.`;
-const SYS_PICK = `You are a video editor choosing B-roll. You get the creator's request and numbered candidate stock clips (title, length, size).
+Rules: 3 queries, each 2 to 4 plain English words that a stock videographer would tag the clip with (concrete subjects, actions, places, light). Vary them: one literal, one broader, one alternative angle. Translate non-English input. No brand names, no real people's names. Use "any" unless the user asks for vertical or square.`;
+const SYS_PICK = `You are a video editor choosing B-roll. You get the creator's request and numbered candidate stock clips (title or tags, length, size).
 Return only JSON: {"picks":[{"n":<candidate number>,"why":"<max 12 words>"}]} with the best 6 candidates, best first, that literally show what was asked. Prefer clips long enough to cut (5 s or more) and the requested orientation. Skip candidates that do not match.`;
-const slugTitle = url => {
-  const m = /\/video\/([a-z0-9-]+?)-\d+\/?$/.exec(url || '');
-  return m ? m[1].replace(/-/g, ' ') : '';
-};
-function pickFiles(v) {
-  const mp4 = (v.video_files || []).filter(f => /mp4/.test(f.file_type || '') && f.link);
-  const by = (a, b) => (a.width || 0) - (b.width || 0);
-  const sd = mp4.filter(f => (f.width || 0) <= 960).sort(by).pop() || mp4.sort(by)[0];
-  const hd = mp4.filter(f => (f.width || 0) <= 1920 && (f.height || 0) <= 1920).sort(by).pop() || sd;
-  return { preview: sd && sd.link, file: hd && hd.link, w: hd && hd.width, h: hd && hd.height };
+
+/* Footage sources, normalised to:
+   {id,title,duration,width,height,thumb,preview,file,author,authorUrl,pageUrl} */
+const DAY = 864e5, cache = new Map();          // Pixabay asks API results to be cached for 24 hours
+function cached(key, fn) {
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.t < DAY) return hit.p;
+  const p = fn().catch(e => { cache.delete(key); throw e; });
+  cache.set(key, { t: Date.now(), p });
+  if (cache.size > 3000) for (const k of [...cache.keys()].slice(0, 500)) cache.delete(k);
+  return p;
 }
+const shapeOk = (o, w, h) => !o || !w || !h || (o === 'landscape' ? w > h * 1.1 : o === 'portrait' ? h > w * 1.1 : Math.abs(w - h) <= Math.max(w, h) * 0.12);
+const fits = f => f && f.url && (f.width || 0) <= 1920 && (f.height || 0) <= 1920;
+const PROVIDERS = {
+  pixabay: {
+    name: 'Pixabay', site: 'https://pixabay.com', on: () => !!CFG.pixabayKey,
+    async search(q, o) {
+      const u = new URL(CFG.pixabayApi + '/api/videos/');
+      u.searchParams.set('key', CFG.pixabayKey); u.searchParams.set('q', q.slice(0, 100));
+      u.searchParams.set('per_page', '20'); u.searchParams.set('safesearch', 'true'); u.searchParams.set('video_type', 'film');
+      const j = await cached('pb:' + q.toLowerCase(), async () => {
+        const r = await fetch(u); if (!r.ok) throw new Error('pixabay ' + r.status); return r.json();
+      });
+      return (j.hits || []).map(v => {
+        const vs = v.videos || {};
+        const hd = [vs.large, vs.medium, vs.small].find(fits) || vs.medium || vs.small;
+        const sd = [vs.small, vs.tiny].find(x => x && x.url) || hd;
+        return { id: 'pb' + v.id, title: String(v.tags || '').split(',').map(s => s.trim()).filter(Boolean).slice(0, 4).join(', '),
+          duration: v.duration, width: hd && hd.width, height: hd && hd.height,
+          thumb: (hd && hd.thumbnail) || (sd && sd.thumbnail) || '', preview: sd && sd.url, file: hd && hd.url,
+          author: v.user, authorUrl: v.user ? `https://pixabay.com/users/${encodeURIComponent(v.user)}-${v.user_id}/` : v.pageURL, pageUrl: v.pageURL };
+      }).filter(c => c.file && shapeOk(o, c.width, c.height));
+    },
+  },
+  pexels: {
+    name: 'Pexels', site: 'https://www.pexels.com', on: () => !!CFG.pexelsKey,
+    async search(q, o) {
+      const u = new URL(CFG.pexelsApi + '/v1/videos/search');
+      u.searchParams.set('query', q); u.searchParams.set('per_page', '10'); u.searchParams.set('size', 'medium');
+      if (o) u.searchParams.set('orientation', o);
+      const j = await cached('px:' + o + ':' + q.toLowerCase(), async () => {
+        const r = await fetch(u, { headers: { Authorization: CFG.pexelsKey } }); if (!r.ok) throw new Error('pexels ' + r.status); return r.json();
+      });
+      return (j.videos || []).map(v => {
+        const mp4 = (v.video_files || []).filter(f => /mp4/.test(f.file_type || '') && f.link).map(f => ({ url: f.link, width: f.width, height: f.height }));
+        const by = (a, b) => (a.width || 0) - (b.width || 0);
+        const sd = mp4.filter(f => (f.width || 0) <= 960).sort(by).pop() || mp4.sort(by)[0];
+        const hd = mp4.filter(fits).sort(by).pop() || sd;
+        const m = /\/video\/([a-z0-9-]+?)-\d+\/?$/.exec(v.url || '');
+        return { id: 'px' + v.id, title: m ? m[1].replace(/-/g, ' ') : '', duration: v.duration, width: (hd && hd.width) || v.width, height: (hd && hd.height) || v.height,
+          thumb: v.image, preview: sd && sd.url, file: hd && hd.url, author: v.user && v.user.name, authorUrl: v.user && v.user.url, pageUrl: v.url };
+      }).filter(c => c.file);
+    },
+  },
+};
+const provider = () => PROVIDERS.pixabay.on() ? PROVIDERS.pixabay : PROVIDERS.pexels.on() ? PROVIDERS.pexels : null;
+
 app.post('/api/stock/search', async (req, res) => {
   const kh = keyHashOf(req); if (!kh) return fail(res, 401, 'missing_key');
   const prompt = String((req.body && req.body.prompt) || '').trim().slice(0, 400);
   const orient = String((req.body && req.body.orientation) || 'any');
   if (prompt.length < 2) return fail(res, 400, 'empty_prompt');
-  if (!CFG.anthropicKey || !CFG.pexelsKey) return fail(res, 503, 'search_not_configured');
+  const src = provider();
+  if (!CFG.anthropicKey || !src) return fail(res, 503, 'search_not_configured');
   if (limited(kh)) return fail(res, 429, 'slow_down');
   // reserve one credit; refunded if anything below fails
   if (!await store.spend(kh, 1)) {
@@ -266,34 +317,22 @@ app.post('/api/stock/search', async (req, res) => {
     const o = ['landscape', 'portrait', 'square'].includes(plan.orientation) ? plan.orientation
       : ['landscape', 'portrait', 'square'].includes(orient) ? orient : '';
     const seen = new Map();
-    await Promise.all(queries.map(async qq => {
-      const u = new URL(CFG.pexelsApi + '/v1/videos/search');
-      u.searchParams.set('query', qq); u.searchParams.set('per_page', '10'); u.searchParams.set('size', 'medium');
-      if (o) u.searchParams.set('orientation', o);
-      const r = await fetch(u, { headers: { Authorization: CFG.pexelsKey } });
-      if (!r.ok) throw new Error('pexels ' + r.status);
-      const j = await r.json();
-      for (const v of j.videos || []) if (!seen.has(v.id)) seen.set(v.id, v);
-    }));
+    const lists = await Promise.all(queries.map(qq => src.search(qq, o)));
+    for (const l of lists) for (const c of l.slice(0, 10)) if (!seen.has(c.id)) seen.set(c.id, c);
     const cands = [...seen.values()].slice(0, 24);
     if (!cands.length) {
       await store.refund(kh, 1);
-      return res.json({ results: [], queries, credits: await store.balance(kh), refunded: true });
+      return res.json({ results: [], queries, source: src.name, credits: await store.balance(kh), refunded: true });
     }
-    const list = cands.map((v, i) => `${i + 1}. ${slugTitle(v.url) || 'untitled'} | ${v.duration}s | ${v.width}x${v.height}`).join('\n');
+    const list = cands.map((c, i) => `${i + 1}. ${c.title || 'untitled'} | ${Math.round(c.duration)}s | ${c.width}x${c.height}`).join('\n');
     const p = await claude(SYS_PICK, `Request: ${prompt}\nOrientation wanted: ${o || 'any'}\nCandidates:\n${list}`, 500);
     cost += p.cost;
     let picks = [];
     try { picks = (json(p.text).picks || []).filter(x => cands[x.n - 1]); } catch {}
     if (!picks.length) picks = cands.slice(0, 6).map((_, i) => ({ n: i + 1, why: '' }));
-    const results = picks.slice(0, 6).map(x => {
-      const v = cands[x.n - 1], f = pickFiles(v);
-      return { id: v.id, title: slugTitle(v.url), why: String(x.why || '').slice(0, 120), duration: v.duration, thumb: v.image,
-        preview: f.preview, file: f.file, width: f.w || v.width, height: f.h || v.height,
-        author: v.user && v.user.name, authorUrl: v.user && v.user.url, pexelsUrl: v.url };
-    }).filter(r => r.file);
+    const results = picks.slice(0, 6).map(x => ({ ...cands[x.n - 1], why: String(x.why || '').slice(0, 120) }));
     await store.logUsage(kh, 'stock', cost);
-    res.json({ results, queries, credits: await store.balance(kh) });
+    res.json({ results, queries, source: src.name, credits: await store.balance(kh) });
   } catch (e) {
     await store.refund(kh, 1);
     if (cost) await store.logUsage(kh, 'stock_failed', cost);
@@ -302,8 +341,9 @@ app.post('/api/stock/search', async (req, res) => {
   }
 });
 
-// Footage proxy so the browser can load Pexels files into the editor (CORS). Pexels hosts only.
-const FILE_HOSTS = new Set(['videos.pexels.com', 'player.vimeo.com']);
+// Footage proxy so the browser can load stock files into the editor (CORS). Stock hosts only.
+const FILE_HOSTS = new Set(['cdn.pixabay.com', 'videos.pexels.com', 'player.vimeo.com']);
+const okFinal = h => FILE_HOSTS.has(h) || h.endsWith('.pixabay.com') || h.endsWith('.pexels.com') || h.endsWith('.vimeocdn.com');
 const TEST_HOST = process.env.NODE_ENV !== 'production' ? env('TEST_FILE_HOST') : ''; // local tests only
 app.get('/api/stock/file', async (req, res) => {
   let u; try { u = new URL(String(req.query.u || '')); } catch { return fail(res, 400, 'bad_url'); }
@@ -312,7 +352,7 @@ app.get('/api/stock/file', async (req, res) => {
   try {
     const r = await fetch(u, { redirect: 'follow' });
     const finalHost = new URL(r.url).hostname;
-    if (!r.ok || !(testOk || FILE_HOSTS.has(finalHost) || finalHost.endsWith('.vimeocdn.com') || finalHost.endsWith('.pexels.com'))) return fail(res, 502, 'fetch_failed');
+    if (!r.ok || !(testOk || okFinal(finalHost))) return fail(res, 502, 'fetch_failed');
     res.setHeader('Content-Type', r.headers.get('content-type') || 'video/mp4');
     const len = r.headers.get('content-length'); if (len) res.setHeader('Content-Length', len);
     res.setHeader('Cache-Control', 'public, max-age=86400');

@@ -1,13 +1,13 @@
 # Tapecut API
 
-Small Express server behind Tapecut's **AI stock footage** search and its **credits**.
+Small Express server behind Tapecut's **AI stock footage** search and its **credits**. Footage comes from **Pixabay** (or Pexels if only a Pexels key is set).
 The editor itself stays a static site; only stock search and payments use this server.
 
 - A browser gets a **credit key** (`tc_…`) and keeps it in local storage. The server stores only its SHA-256 hash.
 - New keys get a small free trial (once per IP per day, with a daily cap).
-- **One credit = one search**: Claude Opus turns the request into 3 Pexels searches, then picks the best 6 clips. A failed search refunds the credit.
+- **One credit = one search**: Claude Opus turns the request into 3 stock video searches, then picks the best 6 clips. A failed search refunds the credit.
 - Credits are sold as **one-time packs through Polar**. The checkout carries the key's hash in its metadata; credits are added by the `order.paid` webhook or when the buyer returns, whichever comes first, and never twice. `order.refunded` takes them back.
-- Pexels files are streamed through `/api/stock/file` (Pexels hosts only) so the editor can load them.
+- Stock files are streamed through `/api/stock/file` (Pixabay and Pexels hosts only) so the editor can load them. Search results are cached for 24 hours, as Pixabay requires.
 
 ## Endpoints
 
@@ -17,7 +17,7 @@ The editor itself stays a static site; only stock search and payments use this s
 | POST | `/api/key/new` | New credit key (+ trial credits) |
 | GET | `/api/credits` | Balance (`Authorization: Bearer tc_…`) |
 | POST | `/api/stock/search` | `{prompt, orientation}` → picked clips, spends 1 credit |
-| GET | `/api/stock/file?u=` | Streams a Pexels video file |
+| GET | `/api/stock/file?u=` | Streams a stock video file |
 | POST | `/api/checkout` | Creates a Polar checkout for the key |
 | GET | `/api/checkout/confirm?checkout_id=` | Credits a paid checkout on return |
 | POST | `/api/polar/webhook` | Polar webhooks (Standard Webhooks signature) |
@@ -27,7 +27,8 @@ The editor itself stays a static site; only stock search and payments use this s
 | Name | Required | |
 |---|---|---|
 | `ANTHROPIC_API_KEY` | yes | Claude API key |
-| `PEXELS_API_KEY` | yes | Free key from pexels.com/api |
+| `PIXABAY_API_KEY` | yes* | Free key from pixabay.com/api/docs (shown when logged in) |
+| `PEXELS_API_KEY` | | Used only when no Pixabay key is set (Pexels has paused new keys) |
 | `POLAR_ACCESS_TOKEN` | yes | Organization access token with `checkouts:read` and `checkouts:write` |
 | `POLAR_PRODUCT_ID` | yes | The one-time credit pack product |
 | `POLAR_WEBHOOK_SECRET` | yes | From the webhook endpoint in Polar |
