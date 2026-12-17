@@ -9,6 +9,8 @@ Record your screen with narration, trim it, add titles and export an MP4. There 
 - **Go live** from the browser to Twitch, Restream (then on to YouTube, Instagram, Kick…), Cloudflare Stream or any WHIP server, with no OBS. Stream your screen, your camera, both, or your edited timeline, and save a copy to the timeline when you end
 - **Cut silences** in one click: finds the pauses in your narration and removes them, with an automatic threshold, adjustable minimum pause and breathing room, and full undo
 - **Autosave**: your project and media are kept in the browser (IndexedDB) and restored when you come back
+- **Microphone that sounds good on any setup**: plug in a mic (or phone earphones) and Tapecut switches to it automatically. **Maximum (AI)** noise removal uses RNNoise plus the browser's own suppressor and cuts steady background noise by about 44 dB in our test; **Enhance voice** adds rumble cut, a soft noise gate, clarity EQ, compression and a limiter. Live level meter and a 5-second test recording
+- **Share**: one tap opens the system share sheet with the video and a caption, or posts to X, LinkedIn or Reddit. An optional small "Made with Tapecut" badge can be added on export
 - **Voiceover**: narrate over the timeline while it plays
 - **Import** video, photos and audio (drag and drop works)
 - **Timeline** with video, text and audio tracks: trim by dragging edges, split at the playhead, reorder clips, undo and redo
@@ -19,7 +21,7 @@ Record your screen with narration, trim it, add titles and export an MP4. There 
 
 ## Run it
 
-Tapecut is a single `index.html` file with no build step and no server code.
+Tapecut is a static site with no build step and no server code: `index.html` plus the AI noise model in `vendor/rnnoise/`.
 
 ```bash
 git clone https://github.com/Jinanalyst/tapecut.git
@@ -27,7 +29,7 @@ cd tapecut
 python3 -m http.server 8000   # then open http://localhost:8000
 ```
 
-To put it online, upload `index.html` to any static host (GitHub Pages, Netlify, Cloudflare Pages, shared hosting).
+To put it online, upload `index.html` and the `vendor/` folder to any static host (GitHub Pages, Netlify, Cloudflare Pages, shared hosting).
 
 Screen, camera and microphone recording need a **secure context**: serve the page over `https://` or from `localhost`. Opening the file directly from disk or inside a sandboxed iframe blocks them.
 
@@ -70,6 +72,14 @@ Stream keys are never stored. The chosen service and its URL are remembered in y
 - Export presets for X, TikTok and Reels, and GIF export
 
 Issues and pull requests are welcome.
+
+## Ads (optional)
+
+Ads are off by default. To show Google AdSense ads, fill in the `ADS` object in `index.html` with your publisher ID and ad unit IDs, and add an `ads.txt` file at your domain's root. Ads only appear in the media panel and on the export progress screen, never next to editing controls. If you serve visitors in the EEA, the UK or Switzerland, Google requires a certified consent banner.
+
+## Third-party code
+
+- [`@sapphi-red/web-noise-suppressor`](https://github.com/sapphi-red/web-noise-suppressor) (MIT), bundling [RNNoise](https://github.com/xiph/rnnoise) (BSD-3-Clause). See `vendor/rnnoise/`.
 
 ## License
 

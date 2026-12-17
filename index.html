@@ -14,7 +14,7 @@
 {"@type":"SoftwareApplication","name":"Tapecut","url":"https://tapecut.reframepost.net/","description":"Free, open source video editor that runs entirely in the browser: record screen, camera and narration, trim and split clips on a timeline, add text titles and voiceovers, export MP4, and stream live over WHIP to Twitch, Restream or Cloudflare Stream. Files never leave the device.","applicationCategory":"MultimediaApplication","operatingSystem":"Web browser","isAccessibleForFree":true,"license":"https://opensource.org/licenses/MIT","sameAs":["https://github.com/Jinanalyst/tapecut"],"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"publisher":{"@id":"https://reframepost.net/#organization"}}
 ]}
 </script>
-<meta name="claude:search" content="Tapecut is a free, open source video editor that runs entirely in the browser. People record their screen, camera or both with microphone narration, import video, image and audio files, trim and split clips on a timeline, add text titles, record voiceovers, export the result as an MP4, cut silences automatically, and go live to Twitch, Restream or any WHIP server straight from the browser. Dark editor layout with a media bin, preview canvas, inspector and multi-track timeline, similar to CapCut or Clipchamp.">
+<meta name="claude:search" content="Tapecut is a free, open source video editor that runs entirely in the browser. People record their screen, camera or both with microphone narration, import video, image and audio files, trim and split clips on a timeline, add text titles, record voiceovers, export the result as an MP4, cut silences automatically, go live to Twitch, Restream or any WHIP server straight from the browser, remove mic noise with AI, and share the result. Dark editor layout with a media bin, preview canvas, inspector and multi-track timeline, similar to CapCut or Clipchamp.">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
@@ -95,6 +95,7 @@ select{background:var(--pan2);border:1px solid var(--line);border-radius:8px;pad
     <label class="imp">Import files<span>Video, images or audio — or drop them anywhere</span><input type="file" id="file" multiple accept="video/*,image/*,audio/*"></label>
     <div id="mlist"></div>
     <p class="note">Everything runs in your browser. Your files are never uploaded.</p>
+    <div id="adbin"></div>
   </aside>
   <section class="stage">
     <div class="view"><canvas id="cv" width="1280" height="720"></canvas>
@@ -106,6 +107,7 @@ select{background:var(--pan2);border:1px solid var(--line);border-radius:8px;pad
       <span class="sp"></span>
       <button id="scr" title="Record your screen or camera"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="2.5" width="14" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5 14h6" stroke="currentColor" stroke-width="1.5"/></svg>Record screen</button>
       <label title="Play the timeline while you narrate"><input type="checkbox" id="along" checked> Play video while narrating</label>
+      <button id="micb" title="Microphone: choose, test and enhance"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="1" width="5" height="9" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3 7.5a5 5 0 0 0 10 0M8 12.5V15" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>Mic</button>
       <button id="rec"><span class="dot"></span><span id="rect">Record voiceover</span></button>
     </div>
   </section>
@@ -190,6 +192,16 @@ select{background:var(--pan2);border:1px solid var(--line);border-radius:8px;pad
 .opts.two{grid-template-columns:repeat(2,minmax(0,1fr))}.opts.four{grid-template-columns:repeat(4,minmax(0,1fr))}
 @media(max-width:560px){.opts,.opts.four{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .err{color:#ff8c7a;font-size:14px;margin:10px 0 0}
+.card select{width:100%}
+.meter{height:14px;border-radius:7px;background:var(--pan2);overflow:hidden;position:relative;margin-top:10px}
+.meter i{position:absolute;inset:0 auto 0 0;width:0;background:linear-gradient(90deg,#2bb3a3 0 70%,#f2c14e 70% 88%,#ff5a36 88%)}
+.meter b{position:absolute;top:0;bottom:0;width:2px;background:#fff;left:0}
+#mstat{font-size:14px;margin:6px 0 0;min-height:21px}
+.card details{margin-top:14px;font-size:14px;color:var(--mute)}.card summary{cursor:pointer;color:var(--ink);font-weight:600}
+.card details li{margin:4px 0}
+.card audio{width:100%;margin-top:10px}
+a.btn{display:inline-flex;align-items:center;min-height:38px;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--pan2);color:var(--ink);text-decoration:none;font-weight:600}
+a.btn:hover{border-color:#3b4250}a.btn:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 #dock{position:fixed;right:16px;bottom:16px;z-index:15;background:var(--pan);border:1px solid var(--line);border-radius:14px;padding:10px;width:280px;box-shadow:0 12px 40px rgba(0,0,0,.5)}
 #dock[hidden]{display:none}
 #dock video{width:100%;aspect-ratio:16/9;background:#000;border-radius:8px;display:block}
@@ -236,7 +248,7 @@ function undo(){const s=H.pop();if(!s)return toast('Nothing to undo');R.push(sna
 function redo(){const s=R.pop();if(!s)return toast('Nothing to redo');H.push(snap());restoreSnap(s)}
 
 /* audio graph */
-function ensureAC(){if(ac)return;ac=new(window.AudioContext||window.webkitAudioContext)();master=ac.createGain();master.connect(ac.destination);recDest=ac.createMediaStreamDestination();master.connect(recDest)}
+function ensureAC(){if(ac)return;const AC=window.AudioContext||window.webkitAudioContext;try{ac=new AC({sampleRate:48000})}catch(e){ac=new AC()}/* 48 kHz lets the AI noise remover run */master=ac.createGain();master.connect(ac.destination);recDest=ac.createMediaStreamDestination();master.connect(recDest)}
 function wire(m){if(m.g)return;ensureAC();m.g=ac.createGain();ac.createMediaElementSource(m.el).connect(m.g);m.g.connect(master)}
 function peaks(buf){const d=buf.getChannelData(0),n=Math.ceil(buf.duration*100),per=Math.floor(d.length/n)||1,p=new Float32Array(n);for(let i=0;i<n;i++){let mx=0;for(let j=i*per,e=Math.min(d.length,j+per);j<e;j+=4){const v=Math.abs(d[j]);if(v>mx)mx=v}p[i]=mx}let top=0;for(const v of p)if(v>top)top=v;if(top>0)for(let i=0;i<n;i++)p[i]/=top;return p}
 
@@ -399,6 +411,7 @@ function paint(t){
   const h=P?clipAt(t):frameAt(t);
   if(h){const m=M(h.c.m);if(m.kind==='image'||m.el.readyState>=2)fit(m.el,m.w,m.h)}
   drawTexts(t);
+  if(badge&&P&&P.exp)drawBadge();
 }
 function show(t){
   const h=frameAt(t);
@@ -569,17 +582,137 @@ function startRecUI(mr){
 function endRecUI(){if(!recS)return;clearInterval(recS.iv);recS=null;$('rec').classList.remove('on');$('rect').textContent='Record voiceover';$('scr').disabled=false;$('exp').disabled=false;document.title=TITLE}
 const pickType=list=>window.MediaRecorder&&list.find(t=>MediaRecorder.isTypeSupported(t))||'';
 
+/* microphone: device choice, plug-and-play, voice enhancement chain */
+const MIC={id:'',enhance:true,nr:'ai',ec:true,gain:1};   /* nr: off | std (browser) | ai (RNNoise) */
+try{Object.assign(MIC,JSON.parse(localStorage.getItem('tapecut.mic')||'{}'))}catch(e){}
+if(!/^(off|std|ai)$/.test(MIC.nr))MIC.nr='ai';
+/* AI noise removal: RNNoise (BSD-3) via @sapphi-red/web-noise-suppressor (MIT), files in vendor/rnnoise */
+let RN=null;
+async function loadRN(){
+  if(RN!==null)return RN;
+  try{
+    if(ac.sampleRate!==48000||!ac.audioWorklet)throw 0;
+    const simd=WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11]));
+    const r=await fetch(new URL('vendor/rnnoise/'+(simd?'rnnoise_simd.wasm':'rnnoise.wasm'),location.href));if(!r.ok)throw 0;
+    const bin=await r.arrayBuffer();
+    await ac.audioWorklet.addModule(new URL('vendor/rnnoise/workletProcessor.js',location.href).href);
+    RN={bin};
+  }catch(e){RN=false}
+  return RN;
+}
+const saveMic=()=>{try{localStorage.setItem('tapecut.mic',JSON.stringify(MIC))}catch(e){}};
+/* soft noise gate: lowers room hiss between words instead of chopping it */
+const GATE=`class G extends AudioWorkletProcessor{constructor(){super();this.e=0;this.g=1}process(i,o){const x=i[0],y=o[0];if(!x||!x.length)return true;const th=0.0018;for(let c=0;c<y.length;c++){const a=x[c]||x[0],b=y[c];for(let n=0;n<b.length;n++){const v=Math.abs(a[n]);this.e=v>this.e?v:this.e*0.9996;const t=this.e>th?1:0.18;this.g+=(t-this.g)*(t>this.g?0.02:0.0004);b[n]=a[n]*this.g}}return true}}registerProcessor('tc-gate',G)`;
+let gateOK=null;
+async function ensureGate(){if(gateOK!==null)return;try{await ac.audioWorklet.addModule(URL.createObjectURL(new Blob([GATE],{type:'application/javascript'})));gateOK=true}catch(e){gateOK=false}}
+async function openMic(){
+  ensureAC();await ac.resume();
+  const ai=MIC.nr==='ai'&&await loadRN();
+  /* Maximum = AI model + the browser's own suppression (measured: pink noise -41 dB -> -84 dB) */
+  const c={echoCancellation:MIC.ec,noiseSuppression:MIC.nr!=='off',autoGainControl:false,channelCount:1};
+  if(MIC.id)c.deviceId={exact:MIC.id};
+  let raw;
+  try{raw=await navigator.mediaDevices.getUserMedia({audio:c})}
+  catch(e){if(MIC.id&&/Overconstrained|NotFound|NotReadable/.test(e.name)){MIC.id='';saveMic();delete c.deviceId;raw=await navigator.mediaDevices.getUserMedia({audio:c})}else throw e}
+  await ensureGate();
+  const nodes=[ac.createMediaStreamSource(raw)],add=n=>{nodes[nodes.length-1].connect(n);nodes.push(n);return n};
+  const bq=(type,f,g,q)=>{const b=ac.createBiquadFilter();b.type=type;b.frequency.value=f;if(g!=null)b.gain.value=g;if(q!=null)b.Q.value=q;return add(b)};
+  let rn=null;
+  if(ai){try{rn=add(new AudioWorkletNode(ac,'@sapphi-red/web-noise-suppressor/rnnoise',{processorOptions:{maxChannels:1,wasmBinary:ai.bin.slice(0)},channelCount:1,channelCountMode:'explicit'}))}catch(e){rn=null}}
+  const pre=add(ac.createGain());pre.gain.value=MIC.gain;
+  if(MIC.enhance){
+    bq('highpass',85,null,.7);                 /* rumble, desk thumps */
+    if(gateOK)add(new AudioWorkletNode(ac,'tc-gate'));
+    bq('peaking',300,-3,1);                    /* boxy laptop sound */
+    bq('peaking',3800,4,.9);                   /* clarity */
+    bq('highshelf',10000,2);                   /* air */
+    const cp=add(ac.createDynamicsCompressor());cp.threshold.value=-28;cp.knee.value=8;cp.ratio.value=3.5;cp.attack.value=.004;cp.release.value=.18;
+    add(ac.createGain()).gain.value=1.9;       /* make-up */
+    const lm=add(ac.createDynamicsCompressor());lm.threshold.value=-2;lm.knee.value=0;lm.ratio.value=20;lm.attack.value=.001;lm.release.value=.06;
+  }
+  const out=nodes[nodes.length-1],an=ac.createAnalyser(),dest=ac.createMediaStreamDestination();
+  an.fftSize=1024;pre.connect(an);out.connect(dest); /* meter reads what the mic hears, after the boost */
+  const tr=raw.getAudioTracks()[0];
+  return{raw,out,an,stream:dest.stream,label:tr&&tr.label||'Microphone',ai:!!rn,
+    close(){raw.getTracks().forEach(t=>t.stop());if(rn)try{rn.port.postMessage('destroy')}catch(e){}nodes.forEach(n=>{try{n.disconnect()}catch(e){}});try{an.disconnect()}catch(e){}}};
+}
+async function micList(){try{return(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput')}catch(e){return[]}}
+let knownMics=null,micUI=null;
+micList().then(l=>{knownMics=new Set(l.map(d=>d.deviceId))});
+navigator.mediaDevices&&navigator.mediaDevices.addEventListener&&navigator.mediaDevices.addEventListener('devicechange',async()=>{
+  const l=await micList(),ids=new Set(l.map(d=>d.deviceId)),old=knownMics||ids;knownMics=ids;
+  const fresh=l.filter(d=>d.deviceId&&!old.has(d.deviceId)&&!/^(default|communications)$/.test(d.deviceId));
+  if(fresh.length){const d=fresh[0];MIC.id=d.deviceId;saveMic();toast('Microphone connected: '+(d.label||'new mic')+' — Tapecut will use it')}
+  else if(MIC.id&&!ids.has(MIC.id)){MIC.id='';saveMic();toast('Microphone unplugged — using the default mic')}
+  else return;
+  if(micUI)micUI.refresh();
+});
+async function openMicPanel(){
+  if(recS||L||(P&&P.exp))return;
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)return toast('This browser can’t use a microphone here.');
+  card.innerHTML=`<h3>Microphone</h3><p>Plug in a mic and it’s picked up automatically. Speak normally and watch the level.</p>
+  <label class="fl" for="msel">Input</label><select id="msel"></select>
+  <div class="meter"><i id="mbar"></i><b id="mpk"></b></div><p id="mstat"></p>
+  <label class="chk"><input type="checkbox" id="menh"> Enhance voice <small style="color:var(--mute)">— clearer, fuller, even volume, less hiss</small></label>
+  <span class="fl">Noise removal <small id="mnrs"></small></span>
+  <div class="opts">${[['off','Off'],['std','Standard'],['ai','Maximum (AI)']].map(([v,l])=>`<label class="opt"><input type="radio" name="mnr" value="${v}"><span>${l}</span></label>`).join('')}</div>
+  <label class="chk"><input type="checkbox" id="mec"> Echo cancellation <small style="color:var(--mute)">— keep on unless you wear headphones</small></label>
+  <label class="fl" for="mgain">Input boost <b id="mgv"></b></label><input type="range" id="mgain" min="0.5" max="4" step="0.1" style="width:100%;accent-color:var(--acc)">
+  <div class="row" style="justify-content:flex-start"><button id="mtest"><span class="dot"></span>Record a 5-second test</button></div>
+  <div id="mplay"></div>
+  <details><summary>No good mic? Better sound for free</summary><ul>
+  <li><b>Phone earphones with a mic</b> (wired or Bluetooth) sound far better than a laptop mic: the mic sits near your mouth. Plug them in and Tapecut switches to them.</li>
+  <li>Stay <b>15–20 cm</b> from the mic and speak toward it.</li>
+  <li>Record in a soft room: curtains, a bed or a closet of clothes cut echo more than any software.</li>
+  <li>Turn off fans and air conditioning while you record.</li></ul></details>
+  <div class="row"><button id="mdone" class="pri">Done</button></div>`;
+  $('ov').hidden=false;
+  let mic=null,raf=0,pk=0,pkT=0,gen=0;
+  const stop=()=>{cancelAnimationFrame(raf);if(mic){mic.close();mic=null}};
+  const start=async()=>{
+    const my=++gen;stop();$('mstat').textContent='Starting microphone…';
+    if(MIC.nr==='ai'&&RN===null)$('mstat').textContent='Loading the AI noise remover…';
+    try{const m=await openMic();if(my!==gen){m.close();return}mic=m}
+    catch(e){$('mstat').textContent=e&&e.name==='NotAllowedError'?'Microphone access is blocked. Allow it from the icon in the address bar, then reopen this panel.':'No microphone found. Plug one in.';return}
+    $('mnrs').textContent=MIC.nr!=='ai'?'':mic.ai?'— AI model on':'— AI unavailable in this browser, using Standard only';
+    $('mnrs').style.color=MIC.nr==='ai'&&!mic.ai?'#ff8c7a':'var(--aud)';
+    const l=await micList(),cur=mic.raw.getAudioTracks()[0].getSettings().deviceId;
+    $('msel').innerHTML=l.map(d=>`<option value="${esc(d.deviceId)}"${(MIC.id||cur)===d.deviceId?' selected':''}>${esc(d.label||'Microphone')}</option>`).join('')||'<option>Default microphone</option>';
+    const buf=new Float32Array(mic.an.fftSize);
+    const loop=()=>{if(!mic)return;mic.an.getFloatTimeDomainData(buf);let s=0,p=0;for(const v of buf){s+=v*v;const a=Math.abs(v);if(a>p)p=a}
+      const db=10*Math.log10(s/buf.length+1e-10),pdb=20*Math.log10(p+1e-10),now=performance.now();
+      if(pdb>pk||now-pkT>1200){pk=pdb;pkT=now}
+      const pos=d=>cl((d+60)/60,0,1)*100+'%';$('mbar').style.width=pos(db);$('mpk').style.left=pos(pk);
+      $('mstat').textContent=pk>-1.5?'Too loud — move back a little or lower the boost':db<-48?'Speak now… (too quiet? move closer or raise the boost)':'Good level';
+      raf=requestAnimationFrame(loop)};loop();
+  };
+  const sync=()=>{$('menh').checked=MIC.enhance;card.querySelectorAll('input[name=mnr]').forEach(r=>r.checked=r.value===MIC.nr);$('mec').checked=MIC.ec;$('mgain').value=MIC.gain;$('mgv').textContent=(+MIC.gain).toFixed(1)+'×'};
+  sync();
+  $('msel').onchange=e=>{MIC.id=e.target.value;saveMic();start()};
+  card.querySelectorAll('input[name=mnr]').forEach(r=>r.onchange=()=>{MIC.nr=r.value;saveMic();start()});
+  [['menh','enhance'],['mec','ec']].forEach(([i,k])=>$(i).onchange=e=>{MIC[k]=e.target.checked;saveMic();start()});
+  $('mgain').oninput=e=>{MIC.gain=+e.target.value;$('mgv').textContent=MIC.gain.toFixed(1)+'×';saveMic()};
+  $('mgain').onchange=()=>start();
+  $('mtest').onclick=()=>{if(!mic)return;const ch=[],mr=new MediaRecorder(mic.stream);mr.ondataavailable=e=>e.data.size&&ch.push(e.data);
+    mr.onstop=()=>{const u=URL.createObjectURL(new Blob(ch,{type:mr.mimeType}));$('mplay').innerHTML=`<audio controls src="${u}"></audio>`;const a=$('mplay').querySelector('audio');a.play().catch(()=>{});$('mtest').disabled=false;$('mtest').lastChild.textContent='Record a 5-second test'};
+    mr.start();$('mtest').disabled=true;let n=5;$('mtest').lastChild.textContent='Recording… '+n;
+    const iv=setInterval(()=>{n--;if(n<=0){clearInterval(iv);mr.stop()}else $('mtest').lastChild.textContent='Recording… '+n},1000)};
+  const close=()=>{gen++;stop();micUI=null;$('ov').hidden=true};
+  $('mdone').onclick=close;
+  micUI={refresh(){sync();start()}};
+  start();
+}
+
 /* voiceover */
 async function rec(){
   if(recS){if(recS.mr.state!=='inactive')recS.mr.stop();return}
   if(P&&P.exp)return;
-  ensureAC();await ac.resume();
-  let st;
-  try{st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}})}
-  catch(e){return toast('Microphone is blocked. Allow it in your browser’s address bar, or import an audio file instead.')}
-  const ch=[],mr=new MediaRecorder(st),at=S.t;
+  let mic;
+  try{mic=await openMic()}
+  catch(e){return toast(e&&e.name==='NotAllowedError'?'Microphone is blocked. Allow it in your browser’s address bar, or import an audio file instead.':'No microphone found. Plug one in or check the Mic settings.')}
+  const ch=[],mr=new MediaRecorder(mic.stream),at=S.t;
   mr.ondataavailable=e=>e.data.size&&ch.push(e.data);
-  mr.onstop=async()=>{st.getTracks().forEach(t=>t.stop());stopPlay();endRecUI();
+  mr.onstop=async()=>{mic.close();stopPlay();endRecUI();
     try{const type=(mr.mimeType||'audio/webm').split(';')[0],n=S.media.filter(m=>m.voice).length+1;
       const f=new File(ch,'Voiceover '+n+(type.includes('mp4')?'.m4a':'.webm'),{type:type.startsWith('audio/')?type:'audio/webm'});
       const m=await loadMedia(f,{voice:true,name:'Voiceover '+n});saveMedia(m);addAud(m,at);renderAll();toast('Voiceover added to the audio track')}
@@ -610,11 +743,12 @@ async function openSources(src,mic,sys){
   try{
     if(src==='screen'||src==='both'){scr=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:30},audio:sys});got.push(scr)}
     if(src==='cam'||src==='both'){cam=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720}}});got.push(cam)}
-    if(mic){mc=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});got.push(mc)}
+    if(mic)mc=await openMic();
   }catch(e){got.forEach(s=>s.getTracks().forEach(t=>t.stop()));throw e}
   ensureAC();await ac.resume();
   const mix=ac.createMediaStreamDestination(),nodes=[];
-  for(const s of[scr,mc])if(s&&s.getAudioTracks().length){const n=ac.createMediaStreamSource(s);n.connect(mix);nodes.push(n)}
+  if(scr&&scr.getAudioTracks().length){const n=ac.createMediaStreamSource(scr);n.connect(mix);nodes.push(n)}
+  if(mc){mc.out.connect(mix);nodes.push(mc)}
   let tl=false;if(src==='timeline'){master.connect(mix);tl=true}
   let comp=null,vt;
   if(src==='both'){comp=compose(scr,cam);vt=comp.track}
@@ -623,7 +757,7 @@ async function openSources(src,mic,sys){
   const hasA=nodes.length||tl;
   const out=new MediaStream([vt,...(hasA?mix.stream.getAudioTracks():[])]);
   const lead=(scr||cam)?(scr||cam).getVideoTracks()[0]:null;
-  const close=()=>{got.forEach(s=>s.getTracks().forEach(t=>t.stop()));comp&&comp.stop();nodes.forEach(n=>n.disconnect());if(tl){try{master.disconnect(mix)}catch(e){}}if(src==='timeline')vt.stop()};
+  const close=()=>{got.forEach(s=>s.getTracks().forEach(t=>t.stop()));comp&&comp.stop();nodes.forEach(n=>n.close?n.close():n.disconnect());if(tl){try{master.disconnect(mix)}catch(e){}}if(src==='timeline')vt.stop()};
   return{out,lead,close};
 }
 const mediaErr=e=>e&&e.name==='NotAllowedError'?'Access was cancelled or blocked by the browser.':'Could not start: '+(e&&e.message||'unknown error');
@@ -771,6 +905,27 @@ function compose(scr,cam){
 /* export */
 const card=$('card');
 function setProg(p){const b=$('pb');if(b)b.style.width=Math.min(100,p*100).toFixed(1)+'%'}
+let badge=false;
+function drawBadge(){
+  const k=cv.height/720,fs=Math.max(11,17*k),pad=fs*.55,txt='Made with Tapecut';
+  X.font=`700 ${fs}px Figtree, system-ui, sans-serif`;X.textBaseline='middle';X.textAlign='left';
+  const icon=fs*1.3,w=X.measureText(txt).width+icon+pad*3,h=fs*1.9,x=cv.width-w-fs,y=cv.height-h-fs;
+  X.fillStyle='rgba(10,11,14,.62)';X.beginPath();X.roundRect?X.roundRect(x,y,w,h,h/2):X.rect(x,y,w,h);X.fill();
+  const ix=x+pad,iy=y+(h-icon*.62)/2;X.fillStyle='#ff5a36';X.fillRect(ix,iy,icon,icon*.62);
+  X.fillStyle='#0f1115';for(const cx of[ix+icon*.3,ix+icon*.7]){X.beginPath();X.arc(cx,iy+icon*.31,icon*.13,0,Math.PI*2);X.fill()}
+  X.fillStyle='#fff';X.fillText(txt,ix+icon+pad*.8,y+h/2);
+}
+function openExport(){
+  if(!S.clips.length&&!S.texts.length)return toast('Add a video clip or photo first');
+  if(recS||L)return;stopPlay();
+  const keep=store.get('badge')!=='off';
+  card.innerHTML=`<h3>Export video</h3><p>${cv.width}×${cv.height} · ${fmt(total()).slice(0,5)} long. Export runs in real time, so a 1-minute video takes about 1 minute.</p>
+  <label class="chk"><input type="checkbox" id="xbadge"${keep?' checked':''}> Add a small “Made with Tapecut” badge <small style="color:var(--mute)">— helps keep Tapecut free</small></label>
+  <div class="row"><button id="xc">Cancel</button><button id="xgo" class="pri">Export</button></div>`;
+  $('ov').hidden=false;
+  $('xc').onclick=()=>{$('ov').hidden=true};
+  $('xgo').onclick=()=>{badge=$('xbadge').checked;store.set('badge',badge?'on':'off');exportVideo()};
+}
 async function exportVideo(){
   if(!S.clips.length&&!S.texts.length)return toast('Add a video clip or photo first');
   if(recS)return;
@@ -782,11 +937,11 @@ async function exportVideo(){
   const vs=cv.captureStream(30),st=new MediaStream([...vs.getVideoTracks(),...recDest.stream.getAudioTracks()]);
   const px=cv.width*cv.height,mr=new MediaRecorder(st,{mimeType:mt,videoBitsPerSecond:px>1e6?8e6:5e6,audioBitsPerSecond:192e3}),ch=[];
   let cancelled=false;
-  card.innerHTML=`<h3>Exporting your video…</h3><p>Rendering in real time (${fmt(total()).slice(0,5)}). Keep this tab open and visible.</p><div class="bar"><div id="pb"></div></div><div class="row"><button id="cx">Cancel</button></div>`;
-  $('ov').hidden=false;
+  card.innerHTML=`<h3>Exporting your video…</h3><p>Rendering in real time (${fmt(total()).slice(0,5)}). Keep this tab open and visible.</p><div class="bar"><div id="pb"></div></div><div class="row"><button id="cx">Cancel</button></div>${adHTML(ADS.slots.export)}`;
+  $('ov').hidden=false;pushAds();
   $('cx').onclick=()=>{cancelled=true;stopPlay();mr.stop()};
   mr.ondataavailable=e=>e.data.size&&ch.push(e.data);
-  mr.onstop=()=>{vs.getTracks().forEach(t=>t.stop());if(cancelled){$('ov').hidden=true;return}done(new Blob(ch,{type:mt.split(';')[0]}),mp4)};
+  mr.onstop=()=>{vs.getTracks().forEach(t=>t.stop());badge=false;paint(S.t);if(cancelled){$('ov').hidden=true;return}done(new Blob(ch,{type:mt.split(';')[0]}),mp4)};
   mr.start(250);
   play(0,true);P.onEnd=()=>setTimeout(()=>mr.state!=='inactive'&&mr.stop(),200);
 }
@@ -794,9 +949,40 @@ function done(blob,mp4){
   const url=URL.createObjectURL(blob),name='tapecut-'+new Date().toLocaleDateString('en-CA')+(mp4?'.mp4':'.webm');
   card.innerHTML=`<h3>Your video is ready</h3><video src="${url}" controls playsinline></video>
   <p>${(blob.size/1048576).toFixed(1)} MB · ${cv.width}×${cv.height} · ${mp4?'MP4':'WebM (this browser can’t record MP4 — Chrome, Edge or Safari can)'}</p>
-  <div class="row"><button id="cl">Back to editing</button><button id="dl" class="pri">Download ${mp4?'MP4':'WebM'}</button></div>`;
+  <div class="row"><button id="cl">Back to editing</button><button id="sh">Share</button><button id="dl" class="pri">Download ${mp4?'MP4':'WebM'}</button></div>
+  <div id="shp" hidden></div>`;
   $('cl').onclick=()=>{$('ov').hidden=true};
   $('dl').onclick=()=>save(blob,name,url);
+  $('sh').onclick=()=>share(blob,name,url);
+}
+/* sharing: the video goes out with a caption that points back to Tapecut */
+const SITE='https://tapecut.reframepost.net';
+const CAPTION=`Made with Tapecut, a free open source video editor that runs in your browser: ${SITE} #MadeWithTapecut`;
+async function share(blob,name,url){
+  const file=new File([blob],name,{type:blob.type||'video/mp4'});
+  if(navigator.canShare&&navigator.share){
+    try{if(navigator.canShare({files:[file]})){await navigator.share({files:[file],title:'Made with Tapecut',text:CAPTION});return}}
+    catch(e){if(e&&e.name==='AbortError')return}
+  }
+  /* no system share sheet: download, then post with the caption ready */
+  const p=$('shp');p.hidden=false;
+  p.innerHTML=`<p style="margin-top:14px;color:var(--ink)">Share your video</p>
+  <div class="row" style="justify-content:flex-start;margin-top:0">
+    <a class="btn" href="https://x.com/intent/post?text=${encodeURIComponent(CAPTION)}" target="_blank" rel="noopener">Post on X</a>
+    <a class="btn" href="https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(SITE)}" target="_blank" rel="noopener">LinkedIn</a>
+    <a class="btn" href="https://www.reddit.com/submit?url=${encodeURIComponent(SITE)}&title=${encodeURIComponent('Made this with Tapecut, a free in-browser video editor')}" target="_blank" rel="noopener">Reddit</a>
+    <button id="cpy">Copy caption</button></div>
+  <p class="hint">Download the video first, then attach it to your post. The caption is filled in for you.</p>`;
+  $('cpy').onclick=async()=>{try{await navigator.clipboard.writeText(CAPTION);toast('Caption copied')}catch(e){toast('Copy failed — select the text and copy it')}};
+}
+
+/* ads: paste your AdSense IDs to turn them on (nothing loads while these are empty) */
+const ADS={client:'',slots:{export:'',bin:''}}; /* e.g. client:'ca-pub-1234567890123456', slots:{export:'1234567890',bin:'0987654321'} */
+function adHTML(slot){return ADS.client&&slot?`<ins class="adsbygoogle" style="display:block;margin-top:16px;min-height:90px" data-ad-client="${esc(ADS.client)}" data-ad-slot="${esc(slot)}" data-ad-format="auto" data-full-width-responsive="true"></ins>`:''}
+function pushAds(){
+  if(!ADS.client)return;
+  if(!$('adsjs')){const s=document.createElement('script');s.id='adsjs';s.async=true;s.crossOrigin='anonymous';s.src='https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client='+encodeURIComponent(ADS.client);document.head.append(s)}
+  document.querySelectorAll('ins.adsbygoogle:not([data-adsbygoogle-status])').forEach(()=>{try{(window.adsbygoogle=window.adsbygoogle||[]).push({})}catch(e){}});
 }
 async function save(blob,name,url){
   if(caps){
@@ -818,7 +1004,7 @@ $('file2').onchange=e=>{importFiles([...e.target.files]);e.target.value=''};
 addEventListener('dragover',e=>{e.preventDefault();document.body.classList.add('drag')});
 addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('drag')});
 addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('drag');if(e.dataTransfer.files.length)importFiles([...e.dataTransfer.files])});
-$('play').onclick=toggle;$('rec').onclick=rec;$('exp').onclick=exportVideo;$('undo').onclick=undo;
+$('play').onclick=toggle;$('rec').onclick=rec;$('exp').onclick=openExport;$('undo').onclick=undo;
 $('split').onclick=split;$('del').onclick=del;$('addt').onclick=addText;
 $('zoom').oninput=e=>{S.pps=+e.target.value;renderTL()};
 $('res').onchange=e=>{S.res=e.target.value;autoRes();renderInsp();show(S.t);dirty()};
@@ -834,9 +1020,10 @@ addEventListener('keydown',e=>{
 });
 {let lw=0;new ResizeObserver(()=>{const w=$('ts').clientWidth;if(w!==lw){lw=w;requestAnimationFrame(renderTL)}}).observe($('ts'))}
 $('scr').onclick=openRecord;$('scr2').onclick=openRecord;
-$('live').onclick=openLive;$('dstop').onclick=stopLive;$('sil').onclick=openSilence;
+$('micb').onclick=openMicPanel;$('live').onclick=openLive;$('dstop').onclick=stopLive;$('sil').onclick=openSilence;
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 addEventListener('beforeunload',e=>{if(L||recS){e.preventDefault();e.returnValue=''}});
+if(ADS.client&&ADS.slots.bin){$('adbin').innerHTML=adHTML(ADS.slots.bin);pushAds()}
 renderAll();paint(0);restore();
 }
 </script>

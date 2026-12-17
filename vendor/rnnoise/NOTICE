@@ -1,0 +1,4 @@
+Noise suppression by @sapphi-red/web-noise-suppressor 0.4.2 (MIT, see LICENSE),
+which bundles RNNoise (BSD-3-Clause, Copyright Xiph.Org Foundation, Mozilla and contributors).
+https://github.com/sapphi-red/web-noise-suppressor
+https://github.com/xiph/rnnoise
