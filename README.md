@@ -15,7 +15,8 @@ Record your screen with narration, trim it, add titles and export an MP4. There 
 - **Voiceover**: narrate over the timeline while it plays
 - **Import** video, photos and audio (drag and drop works)
 - **Timeline** with video, text and audio tracks: trim by dragging edges, split at the playhead, reorder clips, undo and redo
-- **Text titles** with size, colour, position and a background box
+- **Text titles** with size, colour, position and a background box, animated in (fade, slide up, pop, typewriter) and out (fade, slide down)
+- **Motion**: zoom in or out and pan on any clip or photo (Ken Burns), fit or fill framing, fade in and out, and one click to apply it to every clip
 - **Volume** per clip and per audio track, with waveforms
 - **Output sizes**: match the first clip, 1080p, 720p, vertical 9:16, square 1:1
 - **Export MP4** (H.264). Browsers that can't record MP4 export WebM instead

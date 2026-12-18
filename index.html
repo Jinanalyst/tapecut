@@ -423,23 +423,66 @@ function autoRes(){
 }
 
 /* drawing */
-function fit(src,sw,sh){const W=cv.width,Hh=cv.height,r=Math.min(W/sw,Hh/sh),w=sw*r,h=sh*r;X.drawImage(src,(W-w)/2,(Hh-h)/2,w,h)}
+function fit(src,sw,sh,cover){const W=cv.width,Hh=cv.height,r=(cover?Math.max:Math.min)(W/sw,Hh/sh),w=sw*r,h=sh*r;X.drawImage(src,(W-w)/2,(Hh-h)/2,w,h)}
+/* motion */
+const ease=p=>1-Math.pow(1-cl(p,0,1),3);
+const easeBack=p=>{p=cl(p,0,1);const c=1.70158;return 1+(c+1)*Math.pow(p-1,3)+c*Math.pow(p-1,2)};
+const MOTIONS=[['none','None'],['zoomin','Zoom in'],['zoomout','Zoom out'],['panl','Pan left'],['panr','Pan right'],['panu','Pan up'],['pand','Pan down']];
+function clipMotion(c,p){ /* p: 0..1 through the clip -> {sc,dx,dy} */
+  const k=(c.mstr==null?15:c.mstr)/100,W=cv.width,H=cv.height;
+  switch(c.motion){
+    case 'zoomin':return{sc:1+k*p,dx:0,dy:0};
+    case 'zoomout':return{sc:1+k*(1-p),dx:0,dy:0};
+    case 'panl':return{sc:1+k,dx:W*k/2*(1-2*p),dy:0};
+    case 'panr':return{sc:1+k,dx:-W*k/2*(1-2*p),dy:0};
+    case 'panu':return{sc:1+k,dx:0,dy:H*k/2*(1-2*p)};
+    case 'pand':return{sc:1+k,dx:0,dy:-H*k/2*(1-2*p)};
+    default:return{sc:1,dx:0,dy:0};
+  }
+}
+function drawClip(h,t){
+  const c=h.c,m=M(c.m);if(!(m.kind==='image'||m.el.readyState>=2))return;
+  const L=len(c),lt=cl(t-h.s,0,L),p=L?lt/L:0;
+  let a=1;if(c.fin>0)a=Math.min(a,lt/c.fin);if(c.fout>0)a=Math.min(a,(L-lt)/c.fout);
+  const mv=clipMotion(c,p);
+  X.save();X.globalAlpha=cl(a,0,1);
+  if(mv.sc!==1||mv.dx||mv.dy){X.translate(cv.width/2+mv.dx,cv.height/2+mv.dy);X.scale(mv.sc,mv.sc);X.translate(-cv.width/2,-cv.height/2)}
+  fit(m.el,m.w,m.h,c.fill==='fill');X.restore();
+}
+const TXT_IN=[['none','None'],['fade','Fade'],['up','Slide up'],['pop','Pop'],['type','Typewriter']],TXT_OUT=[['none','None'],['fade','Fade'],['down','Slide down']];
 function drawTexts(t){
   for(const o of S.texts){
     if(t<o.start||t>=o.start+o.dur)continue;
     const fs=o.size*cv.height/720,lines=o.txt.split('\n'),lh=fs*1.25,hh=lines.length*lh;
     const cy=o.pos==='top'?cv.height*.1+hh/2:o.pos==='middle'?cv.height/2:cv.height*.9-hh/2;
+    const ad=Math.max(.1,o.adur||.5),tin=t-o.start,tout=o.start+o.dur-t;
+    let alpha=1,dy=0,sc=1,show=Infinity;
+    if(o.ain==='fade')alpha*=ease(tin/ad);
+    else if(o.ain==='up'){const e=ease(tin/ad);alpha*=e;dy+=(1-e)*fs*1.2}
+    else if(o.ain==='pop'){sc*=.5+.5*easeBack(tin/ad);alpha*=cl(tin/ad*3,0,1)}
+    else if(o.ain==='type'){const n=o.txt.replace(/\n/g,'').length,td=Math.min(o.dur*.7,Math.max(ad,n*.045));show=Math.floor(n*cl(tin/td,0,1))}
+    if(o.aout==='fade')alpha*=ease(tout/ad);
+    else if(o.aout==='down'){const e=ease(tout/ad);alpha*=e;dy+=(1-e)*fs*1.2}
+    if(alpha<=0.001)continue;
+    X.save();X.globalAlpha=alpha;
+    if(sc!==1){X.translate(cv.width/2,cy);X.scale(sc,sc);X.translate(-cv.width/2,-cy)}
     X.font=`800 ${fs}px Figtree, system-ui, sans-serif`;X.textAlign='center';X.textBaseline='middle';
-    lines.forEach((l,i)=>{const y=cy-hh/2+lh*(i+.5);
-      if(o.box){const w=X.measureText(l).width;X.fillStyle='rgba(0,0,0,.62)';X.fillRect(cv.width/2-w/2-fs*.35,y-lh/2,w+fs*.7,lh)}
-      else{X.shadowColor='rgba(0,0,0,.8)';X.shadowBlur=fs*.25}
-      X.fillStyle=o.color;X.fillText(l,cv.width/2,y);X.shadowBlur=0});
+    let left=show;
+    lines.forEach((full,i)=>{const y=cy-hh/2+lh*(i+.5)+dy;
+      const l=left===Infinity?full:full.slice(0,Math.max(0,left));if(left!==Infinity)left-=full.length;
+      const w=X.measureText(full).width;
+      if(o.box&&l){X.fillStyle='rgba(0,0,0,.62)';X.fillRect(cv.width/2-w/2-fs*.35,y-lh/2,w+fs*.7,lh)}
+      else if(!o.box){X.shadowColor='rgba(0,0,0,.8)';X.shadowBlur=fs*.25}
+      X.fillStyle=o.color;
+      if(left!==Infinity||show!==Infinity){X.textAlign='left';X.fillText(l,cv.width/2-w/2,y);X.textAlign='center'}else X.fillText(l,cv.width/2,y);
+      X.shadowBlur=0});
+    X.restore();
   }
 }
 function paint(t){
   X.fillStyle='#000';X.fillRect(0,0,cv.width,cv.height);
   const h=P?clipAt(t):frameAt(t);
-  if(h){const m=M(h.c.m);if(m.kind==='image'||m.el.readyState>=2)fit(m.el,m.w,m.h)}
+  if(h)drawClip(h,t);
   drawTexts(t);
 }
 function show(t){
@@ -545,7 +588,13 @@ function split(){
 function del(){if(!S.sel)return toast('Select something on the timeline first');pushH();const{k,id}=S.sel;
   if(k==='clip')S.clips=S.clips.filter(o=>o.id!==id);else if(k==='text')S.texts=S.texts.filter(o=>o.id!==id);else S.auds=S.auds.filter(o=>o.id!==id);
   S.sel=null;S.t=Math.min(S.t,total());renderAll();show(S.t)}
-function addText(){pushH();const o={id:uid++,txt:'Your title here',start:S.t,dur:3,size:64,color:'#ffffff',pos:'bottom',box:true};S.texts.push(o);S.sel={k:'text',id:o.id};renderAll();show(S.t)}
+function addText(){pushH();const o={id:uid++,txt:'Your title here',start:S.t,dur:3,size:64,color:'#ffffff',pos:'bottom',box:true,ain:'up',aout:'fade',adur:.5};S.texts.push(o);S.sel={k:'text',id:o.id};renderAll();show(S.t)}
+function motionAll(){
+  const src=find('clip',S.sel.id);if(!src)return;pushH();
+  const alt={zoomin:'zoomout',zoomout:'zoomin',panl:'panr',panr:'panl',panu:'pand',pand:'panu'};
+  S.clips.forEach((c,i)=>{const m=src.motion||'none';c.motion=m==='none'?'none':i%2===S.clips.indexOf(src)%2?m:alt[m];c.mstr=src.mstr;c.fill=src.fill;c.fin=Math.min(src.fin||0,len(c)/2);c.fout=Math.min(src.fout||0,len(c)/2)});
+  renderAll();show(S.t);toast('Motion applied to all clips');
+}
 function moveClip(dir){const c=find('clip',S.sel.id),i=S.clips.indexOf(c),j=i+dir;if(j<0||j>=S.clips.length)return;pushH();S.clips.splice(i,1);S.clips.splice(j,0,c);renderAll();show(S.t)}
 
 /* inspector */
@@ -562,6 +611,12 @@ function renderInsp(){
     el.innerHTML=`<h2>${m.kind==='image'?'Photo':'Video clip'}</h2><p class="nm">${esc(m.name)}</p>
     <dl><dt>Starts at</dt><dd>${fmt(clipStart(o))}</dd><dt>Length</dt><dd>${fmt(len(o))}</dd>${m.kind==='video'?`<dt>Source</dt><dd>${fmt(o.in)} – ${fmt(o.out)}</dd>`:''}</dl>
     ${m.kind==='image'?`<label>Duration (seconds)</label>${num('len',len(o))}`:`<label>Clip volume</label><input type="range" data-f="vol" min="0" max="2" step="0.05" value="${o.vol}">`}
+    <h2 style="margin-top:18px">Motion</h2>
+    <label>Movement</label><select data-f="motion">${MOTIONS.map(([v,l])=>`<option value="${v}"${(o.motion||'none')===v?' selected':''}>${l}</option>`).join('')}</select>
+    <label>Strength <b>${o.mstr==null?15:o.mstr}%</b></label><input type="range" data-f="mstr" min="5" max="40" step="1" value="${o.mstr==null?15:o.mstr}"${(o.motion||'none')==='none'?' disabled':''}>
+    <label>Framing</label><select data-f="fill"><option value="fit"${o.fill!=='fill'?' selected':''}>Fit (show everything)</option><option value="fill"${o.fill==='fill'?' selected':''}>Fill the frame (crop)</option></select>
+    <label>Fade in / fade out (s)</label><div style="display:flex;gap:8px">${num('fin',o.fin||0)}${num('fout',o.fout||0)}</div>
+    <div class="row"><button data-a="mall">Apply motion to all clips</button></div>
     <div class="row"><button data-a="l">Move earlier</button><button data-a="r">Move later</button></div>
     <div class="row"><button data-a="split">Split here</button><button data-a="del" class="danger">Delete</button></div>`}
   else if(s.k==='text'){
@@ -571,6 +626,10 @@ function renderInsp(){
     <label>Position</label><select data-f="pos">${['top','middle','bottom'].map(p=>`<option${p===o.pos?' selected':''}>${p}</option>`).join('')}</select>
     <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-f="box"${o.box?' checked':''}> Dark background box</label>
     <label>Starts at (s)</label>${num('start',o.start)}<label>Duration (s)</label>${num('dur',o.dur)}
+    <h2 style="margin-top:18px">Animation</h2>
+    <label>In</label><select data-f="ain">${TXT_IN.map(([v,l])=>`<option value="${v}"${(o.ain||'none')===v?' selected':''}>${l}</option>`).join('')}</select>
+    <label>Out</label><select data-f="aout">${TXT_OUT.map(([v,l])=>`<option value="${v}"${(o.aout||'none')===v?' selected':''}>${l}</option>`).join('')}</select>
+    <label>Speed (s)</label>${num('adur',o.adur||.5)}
     <div class="row"><button data-a="del" class="danger">Delete text</button></div>`}
   else{const m=M(o.m);
     el.innerHTML=`<h2>Audio</h2><p class="nm">${esc(m.name)}</p><dl><dt>Length</dt><dd>${fmt(len(o))}</dd></dl>
@@ -584,12 +643,16 @@ insp.addEventListener('input',e=>{const f=e.target.dataset.f,s=S.sel;if(!f||!s)r
   if(fh){pushH(fh);fh=null}
   const t=e.target;let v=t.type==='checkbox'?t.checked:t.type==='number'||t.type==='range'?+t.value:t.value;
   if(t.type==='number'&&!isFinite(v))return;
-  if(f==='len')o.out=o.in+Math.max(.2,v);else if(f==='dur')o.dur=Math.max(.2,v);else o[f]=v;
+  if(f==='len')o.out=o.in+Math.max(.2,v);else if(f==='dur')o.dur=Math.max(.2,v);
+  else if(f==='fin'||f==='fout')o[f]=cl(v,0,Math.max(0,len(o)/2));
+  else if(f==='adur')o[f]=cl(v,.1,3);
+  else o[f]=v;
+  if(f==='motion'||f==='mstr')setTimeout(renderInsp,0);
   if(f==='vol'&&P&&P.cur===o)M(o.m).g.gain.value=v;
   renderTL();if(!P)show(S.t);
 });
 insp.addEventListener('change',e=>{if(e.target.type==='number')renderInsp()});
-insp.addEventListener('click',e=>{const a=e.target.closest('[data-a]')?.dataset.a;if(!a)return;if(a==='new')newProject();else if(a==='del')del();else if(a==='split')split();else moveClip(a==='l'?-1:1)});
+insp.addEventListener('click',e=>{const a=e.target.closest('[data-a]')?.dataset.a;if(!a)return;if(a==='new')newProject();else if(a==='mall')motionAll();else if(a==='del')del();else if(a==='split')split();else moveClip(a==='l'?-1:1)});
 
 /* media bin */
 function renderBin(){

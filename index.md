@@ -12,6 +12,7 @@ Open the editor: https://tapecut.reframepost.net/
 - **Autosave**: your project and media are kept in the browser (IndexedDB) and restored when you come back
 - **Clean microphone sound**: plug in any mic or phone earphones and Tapecut switches to it. Maximum (AI) noise removal (RNNoise plus the browser's suppressor) and an Enhance voice chain (EQ, gate, compressor, limiter), with a level meter and a 5-second test
 - **Share** the finished video through the system share sheet or to X, LinkedIn and Reddit. Exports have no watermark
+- **Motion**: Ken Burns zoom and pan on clips and photos, fades, and animated titles (fade, slide, pop, typewriter)
 - **Voiceover**: narrate over the timeline while it plays
 - **Import** video, photos and audio (drag and drop works)
 - **Timeline** with video, text and audio tracks: trim by dragging edges, split at the playhead, reorder clips, undo and redo
